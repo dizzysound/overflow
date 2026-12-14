@@ -713,6 +713,14 @@ func parseTXTWire(data []byte) map[string]string {
 	return parseTXT(records)
 }
 
+// PairWithPIN always runs full PIN pair-setup and pair-verify with the given
+// on-screen PIN. Unlike Pair, it never treats the value as the HTTP Digest
+// password, so a configured playback password is left untouched. Forced
+// recovery uses it to obtain and pin a receiver identity.
+func (c *AirPlayClient) PairWithPIN(ctx context.Context, pin string) error {
+	return c.pairWithPIN(ctx, pin)
+}
+
 func (c *AirPlayClient) Pair(ctx context.Context, pin string) error {
 	if pin != "" {
 		c.SetPassword(pin)
