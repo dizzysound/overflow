@@ -1,6 +1,7 @@
 package airplay
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -96,13 +97,34 @@ func (s *ExternalVideoSource) Close() {
 // externalAUHasIDR reports whether an Annex-B access unit contains an IDR slice
 // (NAL type 5).
 func externalAUHasIDR(data []byte) bool {
-	for i := 0; i+3 < len(data); i++ {
+	i := 0
+	prefixLimit := len(data) - 3
+	if prefixLimit > 64 {
+		prefixLimit = 64
+	}
+	for i < prefixLimit {
 		if data[i] == 0 && data[i+1] == 0 && data[i+2] == 1 {
 			if data[i+3]&0x1f == 5 {
 				return true
 			}
-			i += 2
+			i += 3
+			continue
 		}
+		i++
+	}
+	for i+3 < len(data) {
+		idx := bytes.Index(data[i:], annexBStartCode3)
+		if idx < 0 {
+			return false
+		}
+		pos := i + idx
+		if pos+3 >= len(data) {
+			return false
+		}
+		if data[pos+3]&0x1f == 5 {
+			return true
+		}
+		i = pos + 3
 	}
 	return false
 }

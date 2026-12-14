@@ -133,6 +133,7 @@ type AudioCapture struct {
 	waitErr   error
 	stopped   bool
 	codec     AudioCodec
+	pcmBuf    []byte
 	eldMu     sync.Mutex
 	eld       *eldEncoder
 }
@@ -313,7 +314,10 @@ func (ac *AudioCapture) readFramePosition(buf []byte) (int, audioPCMFramePositio
 	const channels = 2
 	const bytesPerSample = 2
 	pcmSize := spf * channels * bytesPerSample // 1408 bytes
-	pcm := make([]byte, pcmSize)
+	if cap(ac.pcmBuf) < pcmSize {
+		ac.pcmBuf = make([]byte, pcmSize)
+	}
+	pcm := ac.pcmBuf[:pcmSize]
 	var position audioPCMFramePosition
 	var err error
 	if ac.pcmFrames != nil {
@@ -435,7 +439,40 @@ func (ac *AudioCapture) Stop() {
 //	    right(16)     = big-endian signed 16-bit
 //	endTag(3)         = 7 (TYPE_END)
 func encodeALACVerbatim(out, pcm []byte, frameSize, channels, bitDepth int) int {
-	// Bit-level writer using a byte buffer
+	totalSamples := frameSize * channels
+	if bitDepth == 16 && frameSize >= 0 && (channels == 1 || channels == 2) &&
+		len(pcm) >= totalSamples*2 && len(out) >= 8+totalSamples*2 {
+		_ = out[7+totalSamples*2]
+		if totalSamples > 0 {
+			_ = pcm[totalSamples*2-1]
+		}
+		var tag byte
+		if channels == 2 {
+			tag = 1
+		}
+		n := uint32(frameSize)
+		out[0] = tag << 5
+		out[1] = 0
+		out[2] = 0x12 | byte(n>>31)
+		out[3] = byte(n >> 23)
+		out[4] = byte(n >> 15)
+		out[5] = byte(n >> 7)
+		carry := byte(n << 1)
+		pos := 6
+		for off := 0; off < totalSamples*2; off += 2 {
+			lo := pcm[off]
+			hi := pcm[off+1]
+			out[pos] = carry | (hi >> 7)
+			out[pos+1] = (hi << 1) | (lo >> 7)
+			carry = lo << 1
+			pos += 2
+		}
+		out[pos] = carry | 1
+		out[pos+1] = 0xc0
+		return pos + 2
+	}
+
+	// Bit-level writer fallback for non-16-bit configurations
 	var bw bitWriter
 	bw.init(out)
 
@@ -722,42 +759,45 @@ func (as *AudioStream) sendAudioPacketWithSeq(payload []byte, rtpTime uint32, se
 	return err
 }
 
+func writeAudioRTPHeader(dst []byte, seq uint16, rtpTime, ssrc uint32) {
+	dst[0] = 0x80
+	dst[1] = 0x60 // M=0, PT=96 (Apple senders never set marker bit)
+	binary.BigEndian.PutUint16(dst[2:4], seq)
+	binary.BigEndian.PutUint32(dst[4:8], rtpTime)
+	binary.BigEndian.PutUint32(dst[8:12], ssrc)
+}
+
 func (as *AudioStream) sendAudioPacketWithSeqAndNonce(payload []byte, rtpTime uint32, seq uint16, reuseNonce *uint64) (uint64, error) {
 	as.mu.Lock()
 	defer as.mu.Unlock()
 
-	// RTP header: 12 bytes
-	header := make([]byte, 12)
-	header[0] = 0x80
-	header[1] = 0x60 // M=0, PT=96 (Apple senders never set marker bit)
-	binary.BigEndian.PutUint16(header[2:4], seq)
-	binary.BigEndian.PutUint32(header[4:8], rtpTime)
-	binary.BigEndian.PutUint32(header[8:12], as.ssrc)
-
-	// Encrypt payload according to the negotiated audio security mode.
-	packetPayload := payload
+	var packet []byte
 	usedNonce := uint64(0)
 	if as.chachaCipher != nil {
+		packet = make([]byte, 12, 12+len(payload)+as.chachaCipher.Overhead()+audioChaChaNonceSize)
+		writeAudioRTPHeader(packet[:12], seq, rtpTime, as.ssrc)
 		var nonce [audioChaChaNonceSize]byte
 		usedNonce, nonce = as.nextAudioChaChaNonce(seq, rtpTime, reuseNonce)
-		aad := as.audioChaChaAAD(header, rtpTime)
-		sealed := as.chachaCipher.Seal(nil, nonce[:], payload, aad)
-		packetPayload = make([]byte, len(sealed)+8)
-		copy(packetPayload, sealed)
-		binary.LittleEndian.PutUint64(packetPayload[len(sealed):], usedNonce)
+		aad := as.audioChaChaAAD(packet[:12], rtpTime)
+		packet = as.chachaCipher.Seal(packet, nonce[:], payload, aad)
+		packet = binary.LittleEndian.AppendUint64(packet, usedNonce)
 		if seq <= 3 {
+			sealed := packet[12 : len(packet)-audioChaChaNonceSize]
 			tagStart := len(sealed) - as.chachaCipher.Overhead()
 			if tagStart < 0 {
 				tagStart = 0
 			}
 			dbg("[AUDIO-CHACHA] seq=%d nonce=%d aad=%s plain=%d sealed=%d tag=%02x tail=%02x",
-				seq, usedNonce, as.chachaAADMode.String(), len(payload), len(sealed), sealed[tagStart:], packetPayload[len(sealed):])
+				seq, usedNonce, as.chachaAADMode.String(), len(payload), len(sealed), sealed[tagStart:], packet[len(packet)-audioChaChaNonceSize:])
 		}
 	} else if as.cipher != nil && as.aesIV != nil {
-		packetPayload = aesEncryptAudioPayload(as.cipher, as.aesIV, payload)
+		packet = make([]byte, 12+len(payload))
+		writeAudioRTPHeader(packet[:12], seq, rtpTime, as.ssrc)
+		aesEncryptAudioPayloadInto(packet[12:], as.cipher, as.aesIV, payload)
 
 		// Self-decrypt check on first packet to verify key/IV correctness
 		if seq == 1 {
+			packetPayload := packet[12:]
 			blockSize := as.cipher.BlockSize()
 			encLen := (len(packetPayload) / blockSize) * blockSize
 			if encLen > 0 {
@@ -779,11 +819,11 @@ func (as *AudioStream) sendAudioPacketWithSeqAndNonce(payload []byte, rtpTime ui
 				dbg("[AUDIO] *** IV: %s", keyFingerprint(as.aesIV))
 			}
 		}
+	} else {
+		packet = make([]byte, 12+len(payload))
+		writeAudioRTPHeader(packet[:12], seq, rtpTime, as.ssrc)
+		copy(packet[12:], payload)
 	}
-
-	packet := make([]byte, 12+len(packetPayload))
-	copy(packet[:12], header)
-	copy(packet[12:], packetPayload)
 
 	if reuseNonce == nil {
 		// Register the immutable message before network dispatch, matching the
@@ -926,19 +966,20 @@ func (as *AudioStream) audioControlPacketFromReceiver(addr net.Addr) bool {
 // Only encrypts full 16-byte blocks; trailing bytes are sent in the clear.
 // This matches the AirPlay receiver's decryption behavior.
 func aesEncryptAudioPayload(block cipher.Block, iv, data []byte) []byte {
+	out := make([]byte, len(data))
+	aesEncryptAudioPayloadInto(out, block, iv, data)
+	return out
+}
+
+func aesEncryptAudioPayloadInto(dst []byte, block cipher.Block, iv, data []byte) {
+	copy(dst, data)
 	blockSize := block.BlockSize()
 	encLen := (len(data) / blockSize) * blockSize
 	if encLen == 0 {
-		return data
+		return
 	}
-
-	out := make([]byte, len(data))
-	copy(out, data)
-
 	mode := cipher.NewCBCEncrypter(block, iv)
-	mode.CryptBlocks(out[:encLen], out[:encLen])
-
-	return out
+	mode.CryptBlocks(dst[:encLen], dst[:encLen])
 }
 
 // sendSyncPacket sends the last transmitted RTP position. It remains the
@@ -1337,16 +1378,19 @@ videoReady:
 			framePTS = firstFramePosition.PTS.Add(audioSamplesDuration(uint64(frameCount) * uint64(spf)))
 			framePosition.PTS = framePTS
 		}
-		if !usingFirstFrame && timestampedAudio && audioFrameIsStale(framePTS, time.Now(), s.audioLeadAt(time.Now(), audioStream)) {
-			staleFrames++
-			if s.onAudioDropped != nil {
-				s.onAudioDropped()
+		if !usingFirstFrame && timestampedAudio {
+			now := time.Now()
+			if audioFrameIsStale(framePTS, now, s.audioLeadAt(now, audioStream)) {
+				staleFrames++
+				if s.onAudioDropped != nil {
+					s.onAudioDropped()
+				}
+				if staleFrames == 1 || staleFrames%100 == 0 {
+					dbg("[AUDIO] dropping stale source frame %v old (latency=%v, dropped=%d)",
+						now.Sub(framePTS), s.audioLeadAt(now, audioStream), staleFrames)
+				}
+				continue
 			}
-			if staleFrames == 1 || staleFrames%100 == 0 {
-				dbg("[AUDIO] dropping stale source frame %v old (latency=%v, dropped=%d)",
-					time.Since(framePTS), s.audioLeadAt(time.Now(), audioStream), staleFrames)
-			}
-			continue
 		}
 		if staleFrames > 0 {
 			dbg("[AUDIO] source caught up after dropping %d stale frames", staleFrames)
@@ -1384,8 +1428,7 @@ videoReady:
 		}
 		lastSentRTP = frameRTP
 
-		payload := make([]byte, n)
-		copy(payload, frameBuf[:n])
+		payload := frameBuf[:n]
 
 		frameCount++
 		if !useFEC {
@@ -1399,7 +1442,11 @@ videoReady:
 			if err != nil {
 				return fmt.Errorf("audio send: %w", err)
 			}
-			retransmitBuf[retransmitIdx] = audioFrame{payload: payload, rtpTime: frameRTP, seq: frameSeq, nonce: nonce}
+			slot := &retransmitBuf[retransmitIdx]
+			slot.payload = append(slot.payload[:0], payload...)
+			slot.rtpTime = frameRTP
+			slot.seq = frameSeq
+			slot.nonce = nonce
 			retransmitIdx++
 			if retransmitIdx >= retransmitDepth {
 				burstDone = true
@@ -1408,8 +1455,8 @@ videoReady:
 			}
 		} else {
 			// Steady state: send retransmit of old frame, then new frame
-			old := retransmitBuf[retransmitIdx]
-			if _, err := sendPacket(old.payload, old.rtpTime, old.seq, &old.nonce); err != nil {
+			slot := &retransmitBuf[retransmitIdx]
+			if _, err := sendPacket(slot.payload, slot.rtpTime, slot.seq, &slot.nonce); err != nil {
 				return fmt.Errorf("audio retransmit: %w", err)
 			}
 
@@ -1418,7 +1465,10 @@ videoReady:
 			if err != nil {
 				return fmt.Errorf("audio send: %w", err)
 			}
-			retransmitBuf[retransmitIdx] = audioFrame{payload: payload, rtpTime: frameRTP, seq: frameSeq, nonce: nonce}
+			slot.payload = append(slot.payload[:0], payload...)
+			slot.rtpTime = frameRTP
+			slot.seq = frameSeq
+			slot.nonce = nonce
 			retransmitIdx = (retransmitIdx + 1) % retransmitDepth
 		}
 

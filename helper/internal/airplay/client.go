@@ -322,6 +322,7 @@ type AirPlayClient struct {
 	encWriteNonce uint64
 	encReadNonce  uint64
 	encCipher     cipher.AEAD
+	encReadCipher cipher.AEAD
 
 	// FairPlay derived key for stream encryption
 	fpKey    []byte
@@ -1196,7 +1197,10 @@ func (c *AirPlayClient) encrypt(data []byte) []byte {
 	// HAP encrypted frame format: split plaintext into max 1024-byte chunks.
 	// Each chunk: [2-byte LE plaintext length][encrypted(plaintext) + 16-byte Poly1305 tag]
 	// AAD for each chunk is the 2-byte length prefix.
-	var result []byte
+	chunks := (len(data) + 1023) / 1024
+	result := make([]byte, 0, len(data)+chunks*(2+c.encCipher.Overhead()))
+	var nonce [12]byte
+	var aad [2]byte
 	chunkNum := 0
 	for len(data) > 0 {
 		chunk := data
@@ -1205,20 +1209,15 @@ func (c *AirPlayClient) encrypt(data []byte) []byte {
 		}
 		data = data[len(chunk):]
 
-		nonce := make([]byte, 12)
 		binary.LittleEndian.PutUint64(nonce[4:], c.encWriteNonce)
-
-		aad := make([]byte, 2)
-		binary.LittleEndian.PutUint16(aad, uint16(len(chunk)))
+		binary.LittleEndian.PutUint16(aad[:], uint16(len(chunk)))
 
 		dbg("[ENC-WRITE] chunk %d: %d bytes, writeNonce=%d, aad=%s",
-			chunkNum, len(chunk), c.encWriteNonce, hex.EncodeToString(aad))
+			chunkNum, len(chunk), c.encWriteNonce, hex.EncodeToString(aad[:]))
 		c.encWriteNonce++
 
-		encrypted := c.encCipher.Seal(nil, nonce, chunk, aad)
-
-		result = append(result, aad...)
-		result = append(result, encrypted...)
+		result = append(result, aad[:]...)
+		result = c.encCipher.Seal(result, nonce[:], chunk, aad[:])
 		chunkNum++
 	}
 	dbg("[ENC-WRITE] total: %d chunks, %d bytes output", chunkNum, len(result))
@@ -1228,13 +1227,13 @@ func (c *AirPlayClient) encrypt(data []byte) []byte {
 // readEncryptedFrame reads and decrypts one HAP encrypted frame from the connection.
 func (c *AirPlayClient) readEncryptedFrame() ([]byte, error) {
 	// Read 2-byte LE length
-	lengthBuf := make([]byte, 2)
-	if _, err := io.ReadFull(c.conn, lengthBuf); err != nil {
+	var lengthBuf [2]byte
+	if _, err := io.ReadFull(c.conn, lengthBuf[:]); err != nil {
 		return nil, fmt.Errorf("read frame length: %w (timeout or connection closed)", err)
 	}
-	plaintextLen := int(binary.LittleEndian.Uint16(lengthBuf))
+	plaintextLen := int(binary.LittleEndian.Uint16(lengthBuf[:]))
 	dbg("[ENC-FRAME] length prefix: %s (plaintext len=%d, will read %d bytes)",
-		hex.EncodeToString(lengthBuf), plaintextLen, plaintextLen+16)
+		hex.EncodeToString(lengthBuf[:]), plaintextLen, plaintextLen+16)
 
 	if plaintextLen == 0 || plaintextLen > 16384 {
 		dbg("[ENC-FRAME] WARNING: suspicious frame length %d — raw bytes on wire may not be encrypted frames", plaintextLen)
@@ -1251,19 +1250,21 @@ func (c *AirPlayClient) readEncryptedFrame() ([]byte, error) {
 		return nil, fmt.Errorf("read frame ciphertext (%d bytes): %w", plaintextLen+16, err)
 	}
 
-	// Decrypt
-	readCipher, err := chacha20poly1305.New(c.encReadKey)
-	if err != nil {
-		return nil, fmt.Errorf("read cipher: %w", err)
+	if c.encReadCipher == nil {
+		readCipher, err := chacha20poly1305.New(c.encReadKey)
+		if err != nil {
+			return nil, fmt.Errorf("read cipher: %w", err)
+		}
+		c.encReadCipher = readCipher
 	}
 
-	nonce := make([]byte, 12)
+	var nonce [12]byte
 	binary.LittleEndian.PutUint64(nonce[4:], c.encReadNonce)
 	dbg("[ENC-FRAME] decrypting with nonce=%d key=%s aad=%s",
-		c.encReadNonce, keyFingerprint(c.encReadKey), hex.EncodeToString(lengthBuf))
+		c.encReadNonce, keyFingerprint(c.encReadKey), hex.EncodeToString(lengthBuf[:]))
 	c.encReadNonce++
 
-	plaintext, err := readCipher.Open(nil, nonce, ciphertext, lengthBuf)
+	plaintext, err := c.encReadCipher.Open(ciphertext[:0], nonce[:], ciphertext, lengthBuf[:])
 	if err != nil {
 		dbg("[ENC-FRAME] DECRYPT FAILED: nonce=%d ciphertext[:32]=%s",
 			c.encReadNonce-1, hex.EncodeToString(ciphertext[:min(32, len(ciphertext))]))
@@ -1396,8 +1397,19 @@ func newMirrorCipher(key, iv []byte) (*mirrorCipher, error) {
 // EncryptFrame encrypts a single video frame payload, matching the
 // receiver's mirror_buffer_decrypt block-alignment scheme.
 func (mc *mirrorCipher) EncryptFrame(payload []byte) []byte {
+	return mc.EncryptFrameInto(nil, payload)
+}
+
+// EncryptFrameInto encrypts payload into dst (reusing its capacity when large
+// enough) and returns the resulting ciphertext slice.
+func (mc *mirrorCipher) EncryptFrameInto(dst, payload []byte) []byte {
 	inputLen := len(payload)
-	out := make([]byte, inputLen)
+	if cap(dst) < inputLen {
+		dst = make([]byte, inputLen)
+	} else {
+		dst = dst[:inputLen]
+	}
+	out := dst
 	pos := 0
 
 	// Step 1: XOR prefix bytes using cached keystream from previous frame's
@@ -1426,8 +1438,9 @@ func (mc *mirrorCipher) EncryptFrame(payload []byte) []byte {
 
 	// Step 2: Advance CTR to next 16-byte boundary (aes_ctr_start_fresh_block).
 	if mc.blockOffset > 0 {
-		waste := make([]byte, 16-mc.blockOffset)
-		mc.stream.XORKeyStream(waste, waste)
+		var waste [16]byte
+		rem := 16 - mc.blockOffset
+		mc.stream.XORKeyStream(waste[:rem], waste[:rem])
 		mc.blockOffset = 0
 	}
 

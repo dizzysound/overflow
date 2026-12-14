@@ -3,6 +3,8 @@
 
 #include "airplay/annexb.hpp"
 
+#include <cstring>
+
 namespace airplay {
 namespace {
 
@@ -10,17 +12,23 @@ namespace {
 // *code_len to 3 or 4.
 size_t find_start_code(const uint8_t *d, size_t size, size_t from, size_t *code_len)
 {
-	for (size_t i = from; i + 3 <= size; ++i) {
-		if (d[i] != 0 || d[i + 1] != 0)
-			continue;
-		if (d[i + 2] == 1) {
-			*code_len = 3;
-			return i;
+	size_t i = from;
+	while (i + 3 <= size) {
+		const auto *p = static_cast<const uint8_t *>(std::memchr(d + i, 0, size - i - 2));
+		if (!p)
+			break;
+		i = static_cast<size_t>(p - d);
+		if (d[i + 1] == 0) {
+			if (d[i + 2] == 1) {
+				*code_len = 3;
+				return i;
+			}
+			if (i + 4 <= size && d[i + 2] == 0 && d[i + 3] == 1) {
+				*code_len = 4;
+				return i;
+			}
 		}
-		if (i + 4 <= size && d[i + 2] == 0 && d[i + 3] == 1) {
-			*code_len = 4;
-			return i;
-		}
+		++i;
 	}
 	return size;
 }
@@ -54,9 +62,16 @@ std::vector<uint8_t> nal_types(const uint8_t *data, size_t size)
 
 bool contains_nal_type(const uint8_t *data, size_t size, uint8_t type)
 {
-	for (uint8_t t : nal_types(data, size))
-		if (t == type)
+	if (!data)
+		return false;
+	size_t code_len = 0;
+	size_t i = find_start_code(data, size, 0, &code_len);
+	while (i < size) {
+		const size_t header = i + code_len;
+		if (header < size && (data[header] & 0x1f) == type)
 			return true;
+		i = find_start_code(data, size, header, &code_len);
+	}
 	return false;
 }
 

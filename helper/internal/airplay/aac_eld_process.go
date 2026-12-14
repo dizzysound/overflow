@@ -5,6 +5,7 @@ package airplay
 import (
 	"bufio"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -92,6 +93,16 @@ func eldEncoderPath() (string, error) {
 	return filepath.Join(filepath.Dir(exe), eldEncoderBinaryName()), nil
 }
 
+type eldEncodeReq struct {
+	pcm []byte
+	out []byte
+}
+
+type eldEncodeRes struct {
+	n   int
+	err error
+}
+
 type eldEncoder struct {
 	cmd      *exec.Cmd
 	stdin    *os.File // our write end of the encoder's stdin
@@ -102,6 +113,12 @@ type eldEncoder struct {
 
 	// exited is closed once cmd.Wait has returned, so the child is reaped.
 	exited chan struct{}
+
+	reqCh      chan eldEncodeReq
+	resCh      chan eldEncodeRes
+	stopWorker chan struct{}
+	workerDone chan struct{}
+	timer      *time.Timer
 
 	mu     sync.Mutex // serializes Encode
 	failed error      // set after any encode failure; later calls return it
@@ -158,19 +175,32 @@ func newELDEncoder() (*eldEncoder, error) {
 	childStdout.Close()
 	go forwardELDEncoderStderr(stderrR)
 
+	timer := time.NewTimer(eldEncoderTimeout)
+	if !timer.Stop() {
+		select {
+		case <-timer.C:
+		default:
+		}
+	}
 	e := &eldEncoder{
-		cmd:     cmd,
-		stdin:   parentStdin,
-		stdout:  parentStdout,
-		reader:  bufio.NewReaderSize(parentStdout, 4096),
-		stderrW: stderrW,
-		exited:  make(chan struct{}),
+		cmd:        cmd,
+		stdin:      parentStdin,
+		stdout:     parentStdout,
+		reader:     bufio.NewReaderSize(parentStdout, 4096),
+		stderrW:    stderrW,
+		exited:     make(chan struct{}),
+		reqCh:      make(chan eldEncodeReq, 1),
+		resCh:      make(chan eldEncodeRes, 1),
+		stopWorker: make(chan struct{}),
+		workerDone: make(chan struct{}),
+		timer:      timer,
 	}
 	go func() {
 		_ = cmd.Wait()
 		stderrW.Close()
 		close(e.exited)
 	}()
+	go e.encodeWorker()
 
 	frameLen, err := e.handshake()
 	if err != nil {
@@ -234,6 +264,40 @@ func (e *eldEncoder) withTimeout(what string, op func() error) error {
 	}
 }
 
+func (e *eldEncoder) encodeWorker() {
+	defer close(e.workerDone)
+	var size [4]byte
+	for {
+		select {
+		case req := <-e.reqCh:
+			if _, err := e.stdin.Write(req.pcm); err != nil {
+				e.resCh <- eldEncodeRes{err: fmt.Errorf("write PCM: %w", err)}
+				continue
+			}
+			if _, err := io.ReadFull(e.reader, size[:]); err != nil {
+				e.resCh <- eldEncodeRes{err: fmt.Errorf("read access unit length: %w", err)}
+				continue
+			}
+			n := int(binary.LittleEndian.Uint32(size[:]))
+			if n > eldMaxAccessUnit {
+				e.resCh <- eldEncodeRes{err: fmt.Errorf("access unit length %d exceeds %d", n, eldMaxAccessUnit)}
+				continue
+			}
+			if n > len(req.out) {
+				e.resCh <- eldEncodeRes{err: fmt.Errorf("AAC-ELD encoder returned invalid size %d for a %d-byte buffer", n, len(req.out))}
+				continue
+			}
+			if _, err := io.ReadFull(e.reader, req.out[:n]); err != nil {
+				e.resCh <- eldEncodeRes{err: fmt.Errorf("read access unit: %w", err)}
+				continue
+			}
+			e.resCh <- eldEncodeRes{n: n}
+		case <-e.stopWorker:
+			return
+		}
+	}
+}
+
 // Encode sends one 480-sample S16LE stereo frame and returns the size of the
 // raw AAC-ELD access unit written to out. It matches the cgo encoder: a frame
 // of the wrong size or an empty out is an error, a frame with no output returns
@@ -252,27 +316,29 @@ func (e *eldEncoder) Encode(pcm, out []byte) (int, error) {
 	if e.failed != nil {
 		return 0, e.failed
 	}
+
+	e.timer.Reset(eldEncoderTimeout)
+	e.reqCh <- eldEncodeReq{pcm: pcm, out: out}
+
 	var n int
-	err := e.withTimeout("encode AAC-ELD", func() error {
-		if _, err := e.stdin.Write(pcm); err != nil {
-			return fmt.Errorf("write PCM: %w", err)
+	var err error
+	select {
+	case res := <-e.resCh:
+		e.timer.Stop()
+		n, err = res.n, res.err
+	case <-e.exited:
+		e.timer.Stop()
+		res := <-e.resCh
+		if res.err != nil {
+			err = fmt.Errorf("encode AAC-ELD: encoder exited: %w", res.err)
+		} else {
+			n = res.n
 		}
-		var size [4]byte
-		if _, err := io.ReadFull(e.reader, size[:]); err != nil {
-			return fmt.Errorf("read access unit length: %w", err)
-		}
-		n = int(binary.LittleEndian.Uint32(size[:]))
-		if n > eldMaxAccessUnit {
-			return fmt.Errorf("access unit length %d exceeds %d", n, eldMaxAccessUnit)
-		}
-		if n > len(out) {
-			return fmt.Errorf("AAC-ELD encoder returned invalid size %d for a %d-byte buffer", n, len(out))
-		}
-		if _, err := io.ReadFull(e.reader, out[:n]); err != nil {
-			return fmt.Errorf("read access unit: %w", err)
-		}
-		return nil
-	})
+	case <-e.timer.C:
+		e.kill()
+		<-e.resCh
+		err = fmt.Errorf("encode AAC-ELD: eld-encoder did not respond within %v", eldEncoderTimeout)
+	}
 	if err != nil {
 		e.failed = err
 		e.kill()
@@ -302,5 +368,13 @@ func (e *eldEncoder) Close() {
 			<-e.exited
 		}
 		e.stdout.Close()
+		e.mu.Lock()
+		if e.failed == nil {
+			e.failed = errors.New("encode AAC-ELD: encoder closed")
+		}
+		close(e.stopWorker)
+		e.mu.Unlock()
+		<-e.workerDone
+		e.timer.Stop()
 	})
 }

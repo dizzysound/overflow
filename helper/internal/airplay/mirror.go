@@ -305,8 +305,10 @@ type MirrorSession struct {
 	receiverClock *receiverClockGate
 
 	streamCipher       func([]byte) []byte // AES-CTR encryption
+	mirrorCipher       *mirrorCipher       // reusable-buffer AES-CTR encryption
 	chachaCipher       cipher.AEAD         // ChaCha20-Poly1305 AEAD (nil = use AES-CTR)
 	chachaNonce        uint64              // per-frame nonce counter
+	videoEncBuf        []byte              // reusable ciphertext buffer for ChaCha20-Poly1305
 	frameSeq           uint32
 	lastFrameTimestamp uint64
 	lastSlowWriteLog   time.Time
@@ -1228,6 +1230,7 @@ func (c *AirPlayClient) setupMirrorSession(ctx context.Context, cfg StreamConfig
 			return nil, fmt.Errorf("stream cipher: %w", err)
 		}
 		session.streamCipher = mc.EncryptFrame
+		session.mirrorCipher = mc
 		if timingProtocol == timingProtocolNTP {
 			// Legacy FairPlay receivers (UxPlay lineage) convert every frame that
 			// arrives before their first NTP reply to local time 0.
@@ -1362,6 +1365,8 @@ func (s *MirrorSession) StreamFrames(ctx context.Context, capture *ScreenCapture
 	var latestSPS, latestPPS []byte // raw NAL data WITHOUT start code
 	var sentSPS, sentPPS []byte     // most recently advertised decoder configuration
 	var vclBuf []byte               // AVCC-formatted data accumulating for current access unit
+	var encBuf []byte               // reusable AES-CTR ciphertext buffer
+	var nalBuf [][]byte             // reusable slice of NAL views per access unit
 	var vclPTS time.Time            // capture PTS for the access unit in vclBuf
 	var pendingKeyframe bool        // true if vclBuf contains IDR slice(s)
 	var codecSent bool              // true if codec frame sent for current keyframe
@@ -1436,7 +1441,16 @@ func (s *MirrorSession) StreamFrames(ctx context.Context, capture *ScreenCapture
 		}
 
 		frameData := vclBuf
-		if s.streamCipher != nil {
+		if s.mirrorCipher != nil {
+			if frameCount < 5 {
+				dbg("[CRYPTO] frame %d plain[0:20]=%02x", frameCount, vclBuf[:min(20, len(vclBuf))])
+			}
+			encBuf = s.mirrorCipher.EncryptFrameInto(encBuf[:0], vclBuf)
+			frameData = encBuf
+			if frameCount < 5 {
+				dbg("[CRYPTO] frame %d  enc[0:20]=%02x", frameCount, frameData[:min(20, len(frameData))])
+			}
+		} else if s.streamCipher != nil {
 			if frameCount < 5 {
 				dbg("[CRYPTO] frame %d plain[0:20]=%02x", frameCount, vclBuf[:min(20, len(vclBuf))])
 			}
@@ -1451,7 +1465,7 @@ func (s *MirrorSession) StreamFrames(ctx context.Context, capture *ScreenCapture
 			keyframeStr = "IDR"
 		}
 		if frameCount < 20 {
-			dbg("[STREAM] %s frame %d: avcc_payload=%d encrypted=%v", keyframeStr, frameCount, len(vclBuf), s.streamCipher != nil)
+			dbg("[STREAM] %s frame %d: avcc_payload=%d encrypted=%v", keyframeStr, frameCount, len(vclBuf), s.mirrorCipher != nil || s.streamCipher != nil)
 			dbg("[STREAM] NAL sequence for frame %d: %s", frameCount, nalLog.String())
 		}
 		nalLog.Reset()
@@ -1530,7 +1544,7 @@ func (s *MirrorSession) StreamFrames(ctx context.Context, capture *ScreenCapture
 			}
 			setPTS()
 			pendingKeyframe = true
-			vclBuf = append(vclBuf, avccWrap(raw)...)
+			vclBuf = appendAVCC(vclBuf, raw)
 		case 1, 2, 3, 4: // non-IDR VCL slice — accumulate
 			if len(vclBuf) > 0 && pendingKeyframe {
 				if err := flushVCL(); err != nil {
@@ -1543,7 +1557,7 @@ func (s *MirrorSession) StreamFrames(ctx context.Context, capture *ScreenCapture
 				}
 			}
 			setPTS()
-			vclBuf = append(vclBuf, avccWrap(raw)...)
+			vclBuf = appendAVCC(vclBuf, raw)
 		default:
 			if frameCount < 20 {
 				dbg("[STREAM] ignoring NAL type=%d len=%d", nt, len(raw))
@@ -1565,7 +1579,8 @@ func (s *MirrorSession) StreamFrames(ctx context.Context, capture *ScreenCapture
 				if frameCount == 0 {
 					dbg("[CAPTURE] read timestamped access unit: %d bytes pts=%v", len(accessUnit.AnnexB), accessUnit.PTS)
 				}
-				for _, nal := range splitAnnexBAccessUnit(accessUnit.AnnexB) {
+				nalBuf = splitAnnexBAccessUnitInto(accessUnit.AnnexB, nalBuf[:0])
+				for _, nal := range nalBuf {
 					if processErr := processNAL(nal, accessUnit.PTS); processErr != nil {
 						return processErr
 					}
@@ -1714,42 +1729,51 @@ func hasStartCode(b []byte) bool {
 	return findStartCode(b, 0) >= 0
 }
 
+var annexBStartCode3 = []byte{0x00, 0x00, 0x01}
+
 func findStartCode(b []byte, from int) int {
 	if from < 0 {
 		from = 0
 	}
-	for i := from; i+3 < len(b); i++ {
-		if b[i] == 0x00 && b[i+1] == 0x00 {
-			if b[i+2] == 0x01 {
-				return i
-			}
-			if i+3 < len(b) && b[i+2] == 0x00 && b[i+3] == 0x01 {
-				return i
-			}
-		}
+	if from+3 >= len(b) {
+		return -1
 	}
-	return -1
+	rel := bytes.Index(b[from:], annexBStartCode3)
+	if rel < 0 {
+		return -1
+	}
+	pos3 := from + rel
+	if pos3+3 >= len(b) {
+		return -1
+	}
+	if pos3 > from && b[pos3-1] == 0x00 {
+		return pos3 - 1
+	}
+	return pos3
 }
 
 // splitAnnexBAccessUnit splits a complete, marker-delimited access unit. Unlike
 // h264Parser it can return the final NAL immediately because the RTP marker has
 // already established the end of the frame.
 func splitAnnexBAccessUnit(data []byte) [][]byte {
+	return splitAnnexBAccessUnitInto(data, nil)
+}
+
+func splitAnnexBAccessUnitInto(data []byte, dst [][]byte) [][]byte {
 	start := findStartCode(data, 0)
 	if start < 0 {
-		return nil
+		return dst
 	}
-	var nals [][]byte
 	for start >= 0 {
 		next := findStartCode(data, start+3)
 		if next < 0 {
-			nals = append(nals, data[start:])
+			dst = append(dst, data[start:])
 			break
 		}
-		nals = append(nals, data[start:next])
+		dst = append(dst, data[start:next])
 		start = next
 	}
-	return nals
+	return dst
 }
 
 // stripStartCode removes the Annex-B start code prefix (00 00 01 or 00 00 00 01).
@@ -1763,12 +1787,15 @@ func stripStartCode(nal []byte) []byte {
 	return nal
 }
 
+// appendAVCC appends a 4-byte big-endian length followed by raw NAL bytes to dst.
+func appendAVCC(dst, raw []byte) []byte {
+	dst = binary.BigEndian.AppendUint32(dst, uint32(len(raw)))
+	return append(dst, raw...)
+}
+
 // avccWrap prepends a 4-byte big-endian length to a raw NAL unit (AVCC format).
 func avccWrap(raw []byte) []byte {
-	b := make([]byte, 4+len(raw))
-	binary.BigEndian.PutUint32(b[:4], uint32(len(raw)))
-	copy(b[4:], raw)
-	return b
+	return appendAVCC(make([]byte, 0, 4+len(raw)), raw)
 }
 
 // h264BitReader reads bits and Exp-Golomb codes from an H.264 RBSP byte slice.
@@ -2082,7 +2109,8 @@ func (s *MirrorSession) sendFrame(auData []byte, isKeyframe bool, networkTimesta
 		// so state[13]=0, state[14]=N_lo, state[15]=N_hi (matching 64x64 layout).
 		var nonce [12]byte
 		binary.LittleEndian.PutUint64(nonce[4:], s.chachaNonce)
-		framePayload = s.chachaCipher.Seal(nil, nonce[:], auData, header[:])
+		s.videoEncBuf = s.chachaCipher.Seal(s.videoEncBuf[:0], nonce[:], auData, header[:])
+		framePayload = s.videoEncBuf
 		if s.frameSeq <= 3 {
 			dbg("[CHACHA] nonce=%d nonce_hex=%02x plaintext_len=%d ciphertext_len=%d",
 				s.chachaNonce, nonce[:], len(auData), len(framePayload))
@@ -2112,9 +2140,9 @@ func (s *MirrorSession) sendFrame(auData []byte, isKeyframe bool, networkTimesta
 	// Use vectored I/O (writev) to send header + payload in a single syscall,
 	// avoiding a copy into a combined buffer.
 	bufs := net.Buffers{header[:], framePayload}
-	writeStarted := time.Now()
 	s.dataMu.Lock()
-	s.dataConn.SetWriteDeadline(time.Now().Add(2 * time.Second))
+	writeStarted := time.Now()
+	s.dataConn.SetWriteDeadline(writeStarted.Add(2 * time.Second))
 	_, err := bufs.WriteTo(s.dataConn)
 	writeEnded := time.Now()
 	reportSlowWrite := writeEnded.Sub(writeStarted) >= 25*time.Millisecond &&

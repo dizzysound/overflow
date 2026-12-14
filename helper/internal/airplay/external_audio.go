@@ -38,9 +38,10 @@ const (
 // forward gap becomes silence and an overlap is dropped (shairport-sync's rule
 // at the receiver); anything larger restarts the timeline.
 type ExternalAudioSource struct {
-	mu     sync.Mutex
-	subs   map[*externalPCMReader]struct{}
-	closed bool
+	mu       sync.Mutex
+	subs     map[*externalPCMReader]struct{}
+	subsSnap []*externalPCMReader
+	closed   bool
 
 	haveOrigin bool
 	origin     uint64 // capture_ns of position 0
@@ -118,15 +119,24 @@ func (s *ExternalAudioSource) push(captureNs uint64, captured bool, pts time.Tim
 	}
 	s.next = pos + int64(len(pcm)/externalAudioBytesPerFrame)
 	s.logStatsLocked()
-	subs := make([]*externalPCMReader, 0, len(s.subs))
-	for r := range s.subs {
-		subs = append(subs, r)
-	}
+	subs := s.subsSnap
 	s.mu.Unlock()
 	for _, r := range subs {
 		r.push(pts, pos, pcm)
 	}
 	return nil
+}
+
+func (s *ExternalAudioSource) rebuildSubsLocked() {
+	if len(s.subs) == 0 {
+		s.subsSnap = nil
+		return
+	}
+	snap := make([]*externalPCMReader, 0, len(s.subs))
+	for r := range s.subs {
+		snap = append(snap, r)
+	}
+	s.subsSnap = snap
 }
 
 // captureToSamples converts a capture time to a sample position, rounding to
@@ -185,6 +195,7 @@ func (s *ExternalAudioSource) Subscribe(codec AudioCodec) (*AudioCapture, error)
 		return nil, ErrExternalSourceClosed
 	}
 	s.subs[r] = struct{}{}
+	s.rebuildSubsLocked()
 	s.mu.Unlock()
 
 	var once sync.Once
@@ -192,6 +203,7 @@ func (s *ExternalAudioSource) Subscribe(codec AudioCodec) (*AudioCapture, error)
 		once.Do(func() {
 			s.mu.Lock()
 			delete(s.subs, r)
+			s.rebuildSubsLocked()
 			s.mu.Unlock()
 			r.close()
 			close(ac.waitCh)
@@ -205,6 +217,7 @@ func (s *ExternalAudioSource) Close() {
 	s.closed = true
 	subs := s.subs
 	s.subs = make(map[*externalPCMReader]struct{})
+	s.subsSnap = nil
 	s.mu.Unlock()
 	for r := range subs {
 		r.close()
@@ -221,14 +234,15 @@ func (s *ExternalAudioSource) subscriberCount() int {
 // each with its sample position and presentation time. It implements
 // audioPCMFrameReader and audioPCMFramePositionReader.
 type externalPCMReader struct {
-	mu     sync.Mutex
-	cond   *sync.Cond
-	buf    []byte
-	have   bool
-	pos    int64 // position of buf[0]
-	refPos int64 // the newest chunk's first position...
-	refPTS time.Time
-	closed bool
+	mu      sync.Mutex
+	cond    *sync.Cond
+	backing []byte
+	buf     []byte
+	have    bool
+	pos     int64 // position of buf[0]
+	refPos  int64 // the newest chunk's first position...
+	refPTS  time.Time
+	closed  bool
 }
 
 func newExternalPCMReader() *externalPCMReader {
@@ -248,13 +262,29 @@ func (r *externalPCMReader) push(pts time.Time, pos int64, pcm []byte) {
 	}
 	if !r.have || pos != r.pos+int64(len(r.buf)/externalAudioBytesPerFrame) {
 		r.have = true
-		r.buf = r.buf[:0]
+		r.buf = r.backing[:0]
 		r.pos = pos
+	}
+	if len(r.buf)+len(pcm) > cap(r.buf) {
+		need := len(r.buf) + len(pcm)
+		if need <= cap(r.backing) {
+			n := copy(r.backing[:cap(r.backing)], r.buf)
+			r.buf = r.backing[:n]
+		} else {
+			newCap := cap(r.backing) * 2
+			if newCap < need {
+				newCap = need
+			}
+			nb := make([]byte, len(r.buf), newCap)
+			copy(nb, r.buf)
+			r.backing = nb
+			r.buf = nb
+		}
 	}
 	r.buf = append(r.buf, pcm...)
 	r.refPos, r.refPTS = pos, pts
 	if over := len(r.buf) - externalAudioMaxBuffered; over > 0 {
-		r.buf = append(r.buf[:0], r.buf[over:]...)
+		r.buf = r.buf[over:]
 		r.pos += int64(over / externalAudioBytesPerFrame)
 	}
 	r.cond.Broadcast()
@@ -283,7 +313,10 @@ func (r *externalPCMReader) ReadPCMFramePosition(dst []byte) (audioPCMFramePosit
 		pts = pts.Add(-audioSamplesDuration(uint64(-d)))
 	}
 	copy(dst, r.buf[:len(dst)])
-	r.buf = append(r.buf[:0], r.buf[len(dst):]...)
+	r.buf = r.buf[len(dst):]
+	if len(r.buf) == 0 {
+		r.buf = r.backing[:0]
+	}
 	r.pos += int64(len(dst) / externalAudioBytesPerFrame)
 	return audioPCMFramePosition{PTS: pts, SourceRTP: uint32(pos), HasSourceRTP: true}, nil
 }
