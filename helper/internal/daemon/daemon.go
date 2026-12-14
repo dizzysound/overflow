@@ -1160,7 +1160,14 @@ func (d *Daemon) connectAndStream(ctx context.Context, entry *activeStream, targ
 				removeStream(fmt.Sprintf("pair-verify rejected receiver identity: %v", verifyErr))
 				return
 			}
-			log.Printf("[daemon] pair-verify with saved creds failed: %v", verifyErr)
+			if errors.Is(verifyErr, airplay.ErrNoTrustMaterial) {
+				// Legacy record without a stored receiver key, and the receiver
+				// advertises none: nothing to check against. Not a mismatch. Re-pair
+				// through the authenticated flow, which stores the receiver identity.
+				log.Printf("[daemon] saved credentials for %s have no receiver key to pin; re-pairing: %v", info.Name, verifyErr)
+			} else {
+				log.Printf("[daemon] pair-verify with saved creds failed: %v", verifyErr)
+			}
 			if err := reconnect(); err != nil {
 				removeStream(fmt.Sprintf("reconnect failed: %v", err))
 				return
@@ -1168,6 +1175,18 @@ func (d *Daemon) connectAndStream(ctx context.Context, entry *activeStream, targ
 		} else {
 			paired = true
 			log.Printf("[daemon] pair-verify succeeded for %s", info.Name)
+			// Trust-on-migration: a legacy record has no stored receiver key. The
+			// authenticated pair-verify just proved the receiver holds one, so
+			// pin it once. Later connections then fail closed on any change.
+			if pk := client.PairKeys; pk != nil && pk.ServerKeyLearned && len(pk.ServerEd25519Public) == ed25519.PublicKeySize {
+				if err := d.credStore.SavePairingWithServer(deviceID, client.PairingID,
+					pk.Ed25519Public, pk.Ed25519Private, client.PairingProtocol(),
+					pk.ServerIdentifier, pk.ServerEd25519Public); err != nil {
+					log.Printf("[daemon] warning: failed to pin receiver key for %s: %v", info.Name, err)
+				} else {
+					log.Printf("[daemon] pinned receiver key for %s (trust-on-migration, deviceID: %s)", info.Name, deviceID)
+				}
+			}
 		}
 	} else if savedCreds != nil {
 		log.Printf("[daemon] saved credentials have no usable pair-verify keys, skipping")

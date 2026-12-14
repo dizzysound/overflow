@@ -225,7 +225,9 @@ func TestHAPPairVerifyRejectsMITMAndInvalidV2Proof(t *testing.T) {
 		name     string
 		mode     string
 		wantMITM bool
+		noTrust  bool
 	}{
+		{name: "no pinned or advertised key is not a mismatch", mode: "ok", noTrust: true},
 		{name: "empty encrypted V2 data", mode: "empty_enc"},
 		{name: "tampered V2 signature", mode: "bad_sig", wantMITM: true},
 		{name: "wrong server Ed25519 key (MITM)", mode: "wrong_key", wantMITM: true},
@@ -250,6 +252,11 @@ func TestHAPPairVerifyRejectsMITMAndInvalidV2Proof(t *testing.T) {
 					ServerIdentifier:    "expected-receiver",
 					ServerEd25519Public: realServerPub,
 				},
+			}
+
+			if tc.noTrust {
+				client.PairKeys.ServerEd25519Public = nil
+				client.PairKeys.ServerIdentifier = ""
 			}
 
 			serverDone := make(chan error, 1)
@@ -315,6 +322,11 @@ func TestHAPPairVerifyRejectsMITMAndInvalidV2Proof(t *testing.T) {
 			}
 			if tc.wantMITM && !errors.Is(err, ErrServerIdentityMismatch) {
 				t.Fatalf("error = %v, want ErrServerIdentityMismatch", err)
+			}
+			if tc.noTrust {
+				if !errors.Is(err, ErrNoTrustMaterial) || errors.Is(err, ErrServerIdentityMismatch) {
+					t.Fatalf("error = %v, want ErrNoTrustMaterial and not ErrServerIdentityMismatch", err)
+				}
 			}
 			waitPairingTestServer(t, serverDone)
 		})
