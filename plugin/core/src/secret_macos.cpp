@@ -46,6 +46,11 @@ CFMutableDictionaryRef item_query(const std::string &id)
 							     &kCFTypeDictionaryValueCallBacks);
 	CfRef<CFStringRef> service(make_string(kService));
 	CfRef<CFStringRef> account(make_string(id));
+	if (!q || !service.ref || !account.ref) {
+		if (q)
+			CFRelease(q);
+		return nullptr;
+	}
 	CFDictionarySetValue(q, kSecClass, kSecClassGenericPassword);
 	CFDictionarySetValue(q, kSecAttrService, service.ref);
 	CFDictionarySetValue(q, kSecAttrAccount, account.ref);
@@ -65,6 +70,7 @@ public:
 						   static_cast<CFIndex>(plain.size())));
 		if (!attrs.ref || !label.ref || !data.ref)
 			return std::nullopt;
+		CFDictionarySetValue(attrs.ref, kSecAttrAccessible, kSecAttrAccessibleWhenUnlockedThisDeviceOnly);
 		CFDictionarySetValue(attrs.ref, kSecAttrLabel, label.ref);
 		CFDictionarySetValue(attrs.ref, kSecValueData, data.ref);
 		if (SecItemAdd(attrs.ref, nullptr) != errSecSuccess)

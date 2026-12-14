@@ -1,7 +1,11 @@
 package daemon
 
 import (
+	"bytes"
+	"crypto/ed25519"
+	"encoding/hex"
 	"net"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -146,5 +150,31 @@ func TestEffectiveDeviceTTLDefaultsWhenZero(t *testing.T) {
 	}
 	if got := effectiveDeviceTTL(2 * time.Minute); got != 2*time.Minute {
 		t.Fatalf("effectiveDeviceTTL(2m) = %v, want 2m", got)
+	}
+}
+
+func TestHasConflictingPKRejectsSpoofedDevice(t *testing.T) {
+	store, err := airplay.NewCredentialStore(filepath.Join(t.TempDir(), "creds.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	realPub := bytes.Repeat([]byte{0x11}, ed25519.PublicKeySize)
+	clientPub := bytes.Repeat([]byte{0x22}, ed25519.PublicKeySize)
+	clientPriv := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x33}, ed25519.SeedSize))
+	if err := store.SavePairingWithServer("AA:BB:CC:DD:EE:FF", "pid", clientPub, clientPriv, airplay.PairingProtocolHAP, "tv-1", realPub); err != nil {
+		t.Fatal(err)
+	}
+
+	d := &Daemon{credStore: store}
+	spoofPK := hex.EncodeToString(bytes.Repeat([]byte{0x99}, ed25519.PublicKeySize))
+	known := map[string]airplay.AirPlayDevice{
+		"10.0.0.10": {DeviceID: "aa:bb:cc:dd:ee:ff", IP: "10.0.0.10", PK: hex.EncodeToString(realPub)},
+	}
+
+	if !d.hasConflictingPK(known, airplay.AirPlayDevice{DeviceID: "aa:bb:cc:dd:ee:ff", IP: "10.0.0.50", PK: spoofPK}) {
+		t.Fatal("expected conflicting PK against saved credential and known device to be rejected")
+	}
+	if d.hasConflictingPK(known, airplay.AirPlayDevice{DeviceID: "aa:bb:cc:dd:ee:ff", IP: "10.0.0.50", PK: hex.EncodeToString(realPub)}) {
+		t.Fatal("matching PK should be allowed (e.g., DHCP IP change)")
 	}
 }

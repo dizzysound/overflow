@@ -1,7 +1,10 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
+	"crypto/ed25519"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -121,6 +125,7 @@ type DeviceInfo struct {
 	IP       string `json:"ip"`
 	Port     int    `json:"port"`
 	DeviceID string `json:"device_id"`
+	PK       string `json:"pk,omitempty"`
 }
 
 // Config holds daemon configuration.
@@ -181,11 +186,12 @@ func validatePortRange(portMin, portMax int) error {
 	return nil
 }
 
-// DefaultSocketPath returns the default socket path using XDG_RUNTIME_DIR.
+// DefaultSocketPath returns the default socket path using XDG_RUNTIME_DIR,
+// or a private per-UID directory under /tmp when XDG_RUNTIME_DIR is unset.
 func DefaultSocketPath() string {
 	dir := os.Getenv("XDG_RUNTIME_DIR")
 	if dir == "" {
-		dir = "/tmp"
+		dir = filepath.Join("/tmp", fmt.Sprintf("doubletake-%d", os.Getuid()))
 	}
 	return filepath.Join(dir, "doubletake.sock")
 }
@@ -405,6 +411,10 @@ func New(cfg Config) (*Daemon, error) {
 func (d *Daemon) Run(ctx context.Context) error {
 	airplay.SetDebugMode(d.cfg.Debug)
 
+	if err := ensurePrivateSocketDir(d.cfg.SocketPath); err != nil {
+		return err
+	}
+
 	// Acquire an advisory lock before removing a stale socket. Without this, a
 	// second daemon can unlink the first daemon's live listener and bind a new
 	// socket at the same pathname, leaving both daemons and their captures alive.
@@ -418,14 +428,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 		return err
 	}
 
-	ln, err := net.Listen("unix", d.cfg.SocketPath)
+	ln, err := listenUnixSocket(d.cfg.SocketPath)
 	if err != nil {
 		return fmt.Errorf("listen %s: %w", d.cfg.SocketPath, err)
-	}
-	// Owner-only permissions
-	if err := os.Chmod(d.cfg.SocketPath, 0700); err != nil {
-		ln.Close()
-		return fmt.Errorf("chmod socket: %w", err)
 	}
 
 	// Start continuous mDNS discovery in the background
@@ -568,6 +573,10 @@ func (d *Daemon) backgroundDiscover(ctx context.Context) {
 			// Update last-seen timestamps and merge new devices, keeping any
 			// TXT-derived fields a partial record would otherwise blank.
 			for _, dev := range found {
+				if d.hasConflictingPK(known, dev) {
+					log.Printf("[daemon] warning: ignoring conflicting advertisement for deviceID %s from %s", dev.DeviceID, dev.IP)
+					continue
+				}
 				d.deviceLastSeen[dev.IP] = now
 				if prev, ok := known[dev.IP]; ok {
 					known[dev.IP] = mergeDiscoveredDevice(prev, dev)
@@ -602,11 +611,13 @@ func (d *Daemon) backgroundDiscover(ctx context.Context) {
 	}
 }
 
+const maxControlRequestBytes = 64 * 1024
+
 func (d *Daemon) handleConn(conn net.Conn) {
 	defer conn.Close()
 	conn.SetDeadline(time.Now().Add(30 * time.Second))
 
-	dec := json.NewDecoder(conn)
+	dec := json.NewDecoder(io.LimitReader(conn, maxControlRequestBytes))
 	enc := json.NewEncoder(conn)
 
 	var req Request
@@ -1050,6 +1061,12 @@ func (d *Daemon) connectAndStream(ctx context.Context, entry *activeStream, targ
 
 	deviceID := info.DeviceID
 	savedCreds := d.credStore.Lookup(deviceID)
+	if savedCreds != nil && len(savedCreds.ServerEd25519Public) == ed25519.PublicKeySize &&
+		len(info.PK) == ed25519.PublicKeySize && !bytes.Equal(info.PK, savedCreds.ServerEd25519Public) {
+		removeStream(fmt.Sprintf("%v: /info public key does not match paired identity for %s",
+			airplay.ErrServerIdentityMismatch, deviceID))
+		return
+	}
 	screenCastRestoreToken := ""
 	if savedCreds != nil {
 		screenCastRestoreToken = savedCreds.RestoreToken
@@ -1075,9 +1092,10 @@ func (d *Daemon) connectAndStream(ctx context.Context, entry *activeStream, targ
 			return err
 		}
 		if client.PairKeys != nil {
-			if err := d.credStore.SavePairing(deviceID, client.PairingID,
+			if err := d.credStore.SavePairingWithServer(deviceID, client.PairingID,
 				client.PairKeys.Ed25519Public, client.PairKeys.Ed25519Private,
-				client.PairingProtocol()); err != nil {
+				client.PairingProtocol(),
+				client.PairKeys.ServerIdentifier, client.PairKeys.ServerEd25519Public); err != nil {
 				log.Printf("[daemon] warning: failed to save credentials: %v", err)
 			} else {
 				log.Printf("[daemon] credentials saved for %s (deviceID: %s)", info.Name, deviceID)
@@ -1138,6 +1156,10 @@ func (d *Daemon) connectAndStream(ctx context.Context, entry *activeStream, targ
 			verifyErr = client.PairVerify(ctx)
 		}
 		if verifyErr != nil {
+			if errors.Is(verifyErr, airplay.ErrServerIdentityMismatch) {
+				removeStream(fmt.Sprintf("pair-verify rejected receiver identity: %v", verifyErr))
+				return
+			}
 			log.Printf("[daemon] pair-verify with saved creds failed: %v", verifyErr)
 			if err := reconnect(); err != nil {
 				removeStream(fmt.Sprintf("reconnect failed: %v", err))
@@ -2056,6 +2078,29 @@ func (d *Daemon) detachAllLocked() daemonCleanup {
 	return cleanup
 }
 
+func (d *Daemon) hasConflictingPK(known map[string]airplay.AirPlayDevice, dev airplay.AirPlayDevice) bool {
+	if dev.DeviceID == "" || dev.PK == "" {
+		return false
+	}
+	if d.credStore != nil {
+		if saved := d.credStore.LookupFold(dev.DeviceID); saved != nil && len(saved.ServerEd25519Public) == ed25519.PublicKeySize {
+			pkBytes, err := hex.DecodeString(strings.TrimSpace(dev.PK))
+			if err == nil && len(pkBytes) == ed25519.PublicKeySize && !bytes.Equal(pkBytes, saved.ServerEd25519Public) {
+				return true
+			}
+		}
+	}
+	for ip, existing := range known {
+		if ip == dev.IP || existing.DeviceID == "" || existing.PK == "" {
+			continue
+		}
+		if strings.EqualFold(existing.DeviceID, dev.DeviceID) && !strings.EqualFold(existing.PK, dev.PK) {
+			return true
+		}
+	}
+	return false
+}
+
 func toDeviceInfos(devices []airplay.AirPlayDevice) []DeviceInfo {
 	infos := make([]DeviceInfo, len(devices))
 	for i, d := range devices {
@@ -2065,6 +2110,7 @@ func toDeviceInfos(devices []airplay.AirPlayDevice) []DeviceInfo {
 			IP:       d.IP,
 			Port:     d.Port,
 			DeviceID: d.DeviceID,
+			PK:       d.PK,
 		}
 	}
 	return infos

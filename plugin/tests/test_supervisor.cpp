@@ -67,11 +67,16 @@ TEST_CASE("helper_args: every option")
 	l.fps = 60;
 	l.timing = TimingMode::Ntp;
 	l.target_latency_ms = 250;
-	l.eld_encoder_path = "C:/p/eld-encoder.disabled";
+	l.eld_encoder_path = "C:/p/eld-encoder.exe";
 	l.debug = true;
 	CHECK(helper_args(l) == std::vector<std::string>{"-creds", "c.json", "-port-range", "60000-60099", "-fps", "60",
 							 "-timing", "ntp", "-target-latency-ms", "250", "-eld-encoder",
-							 "C:/p/eld-encoder.disabled", "-debug"});
+							 "C:/p/eld-encoder.exe", "-debug"});
+
+	l.disable_eld_encoder = true;
+	CHECK(helper_args(l) == std::vector<std::string>{"-creds", "c.json", "-port-range", "60000-60099", "-fps", "60",
+							 "-timing", "ntp", "-target-latency-ms", "250", "-no-eld-encoder",
+							 "-debug"});
 }
 
 TEST_CASE("supervisor: sends hello first and reports ready")

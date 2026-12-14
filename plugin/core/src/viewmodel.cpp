@@ -19,6 +19,15 @@ std::string lower(std::string s)
 	return s;
 }
 
+void wipe_string(std::string &s)
+{
+	volatile char *p = s.empty() ? nullptr : &s[0];
+	for (size_t i = 0; i < s.size(); ++i)
+		p[i] = 0;
+	s.clear();
+	s.shrink_to_fit();
+}
+
 } // namespace
 
 Light light_for_state(DisplayState state)
@@ -44,6 +53,13 @@ DisplayListModel::DisplayListModel(Settings &settings, const SecretProtector &se
 				    PromptSink prompt)
 	: settings_(settings), secrets_(secrets), send_(std::move(send)), prompt_(std::move(prompt))
 {
+}
+
+DisplayListModel::~DisplayListModel()
+{
+	for (auto &kv : memory_passwords_)
+		wipe_string(kv.second);
+	memory_passwords_.clear();
 }
 
 void DisplayListModel::apply(const Event &event)
@@ -94,15 +110,21 @@ void DisplayListModel::on_display_event(const DisplayEvent &e)
 		if (display && !display->password_protected.empty()) {
 			if (auto plain = secrets_.unprotect(display->password_protected)) {
 				auto_answered_.insert(e.device_id);
-				send_(credential_command(e.device_id, *plain));
+				std::string cmd = credential_command(e.device_id, *plain);
+				wipe_string(*plain);
+				send_(std::move(cmd));
 				return;
 			}
 			// unprotect failure counts as no cache: fall through to asking.
 		}
 	}
 
-	if (retry)
-		memory_passwords_.erase(e.device_id); // R6: drop a rejected in-memory value too
+	if (retry) {
+		if (auto it = memory_passwords_.find(e.device_id); it != memory_passwords_.end()) {
+			wipe_string(it->second);
+			memory_passwords_.erase(it); // R6: drop a rejected in-memory value too
+		}
+	}
 	prompted_.insert(e.device_id);
 	prompt_(CredentialPrompt{e.device_id, display_name_for(e.device_id), kind, retry});
 }
@@ -121,6 +143,8 @@ void DisplayListModel::answer_credential(const std::string &device_id, const std
 		// not "Remember" was checked and regardless of whether secure storage is
 		// available: without this, an operator who leaves Remember unchecked (or
 		// whose platform has no protector) retypes the password on every prompt.
+		if (auto existing = memory_passwords_.find(device_id); existing != memory_passwords_.end())
+			wipe_string(existing->second);
 		memory_passwords_[device_id] = value;
 		if (remember && secrets_.available()) {
 			// Persist only when asked to, and only when it can be protected;
@@ -156,7 +180,10 @@ void DisplayListModel::forget(const std::string &device_id)
 
 void DisplayListModel::forget_password(const std::string &device_id)
 {
-	memory_passwords_.erase(device_id); // R6: clear the in-memory copy too
+	if (auto it = memory_passwords_.find(device_id); it != memory_passwords_.end()) {
+		wipe_string(it->second);
+		memory_passwords_.erase(it); // R6: clear the in-memory copy too
+	}
 	if (DisplaySettings *display = settings_.find_display(device_id)) {
 		if (!display->password_protected.empty()) {
 			pending_discards_.push_back(display->password_protected);

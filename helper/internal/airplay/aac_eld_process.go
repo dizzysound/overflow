@@ -38,6 +38,7 @@ const (
 var (
 	eldEncoderPathMu       sync.Mutex
 	eldEncoderPathOverride string
+	eldEncoderDisabled     bool
 
 	// eldEncoderTimeout bounds the handshake and each frame, so a hung
 	// encoder cannot wedge the audio loop. Tests shorten it.
@@ -55,6 +56,13 @@ var (
 func SetELDEncoderPath(path string) {
 	eldEncoderPathMu.Lock()
 	eldEncoderPathOverride = path
+	eldEncoderPathMu.Unlock()
+}
+
+// SetELDEncoderDisabled explicitly disables launching eld-encoder.
+func SetELDEncoderDisabled(disabled bool) {
+	eldEncoderPathMu.Lock()
+	eldEncoderDisabled = disabled
 	eldEncoderPathMu.Unlock()
 }
 
@@ -102,6 +110,12 @@ type eldEncoder struct {
 }
 
 func newELDEncoder() (*eldEncoder, error) {
+	eldEncoderPathMu.Lock()
+	disabled := eldEncoderDisabled
+	eldEncoderPathMu.Unlock()
+	if disabled {
+		return nil, fmt.Errorf("%w: disabled by -no-eld-encoder", ErrAACELDUnavailable)
+	}
 	path, err := eldEncoderPath()
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrAACELDUnavailable, err)

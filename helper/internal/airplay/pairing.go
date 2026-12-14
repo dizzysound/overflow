@@ -8,6 +8,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha512"
+	"crypto/subtle"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -29,13 +30,19 @@ import (
 // so a caller must start the PIN display instead of probing transient setup.
 var ErrPINRequired = errors.New("receiver requires PIN pairing")
 
+// ErrServerIdentityMismatch indicates that a receiver's presented identity or
+// signature does not match its pinned or expected Ed25519 key.
+var ErrServerIdentityMismatch = errors.New("receiver identity mismatch")
+
 // PairKeys holds the long-term and session keys from pairing.
 type PairKeys struct {
-	Ed25519Public  ed25519.PublicKey
-	Ed25519Private ed25519.PrivateKey
-	SharedSecret   []byte
-	WriteKey       []byte
-	ReadKey        []byte
+	Ed25519Public       ed25519.PublicKey
+	Ed25519Private      ed25519.PrivateKey
+	ServerIdentifier    string
+	ServerEd25519Public ed25519.PublicKey
+	SharedSecret        []byte
+	WriteKey            []byte
+	ReadKey             []byte
 	// MixFairPlayKey records the transformation negotiated by pair-verify.
 	// HAP always mixes its shared secret; raw pair-verify requests the same
 	// transformation with X-Apple-PD, as Apple senders always do.
@@ -297,6 +304,9 @@ func (c *AirPlayClient) completeRawSetupAndVerify(ctx context.Context, serverPub
 		c.info = &ReceiverInfo{}
 	}
 	c.info.PK = serverPub
+	if c.PairKeys != nil && len(serverPub) == ed25519.PublicKeySize {
+		c.PairKeys.ServerEd25519Public = append(ed25519.PublicKey(nil), serverPub...)
+	}
 	dbg("[PAIR] starting raw pair-verify (no HAP encryption)")
 	if err := c.rawPairVerify(ctx); err != nil {
 		return fmt.Errorf("raw pair-verify: %w", err)
@@ -448,12 +458,10 @@ func exchangePairSetupM1(ctx context.Context, send func() ([]byte, error)) (map[
 			return nil, fmt.Errorf("M1: %w", err)
 		}
 		m2 := tlv8Decode(m2Bytes)
-		errorValue := m2[tlvError]
-		if len(errorValue) == 0 {
+		code, hasErr := tlvErrorCode(m2)
+		if !hasErr {
 			return m2, nil
 		}
-
-		code := int(errorValue[0])
 		if code != pairingErrorBackoff {
 			return nil, fmt.Errorf("pair-setup M2 error: %s (%d)", pairingErrorName(code), code)
 		}
@@ -495,6 +503,17 @@ func pairingRetryDelay(value []byte) (time.Duration, error) {
 		return 0, fmt.Errorf("RetryDelay %ds exceeds %v limit", seconds, pairSetupMaximumRetryWait)
 	}
 	return time.Duration(seconds) * time.Second, nil
+}
+
+func tlvErrorCode(tlv map[byte][]byte) (int, bool) {
+	errTLV, ok := tlv[tlvError]
+	if !ok {
+		return 0, false
+	}
+	if len(errTLV) == 0 {
+		return 0, true
+	}
+	return int(errTLV[0]), true
 }
 
 func pairingErrorName(code int) string {
@@ -554,6 +573,9 @@ func (c *AirPlayClient) completeSRPExchange(ctx context.Context, pin string, sal
 
 	uHash := sha512.Sum512(append(padTo(clientPublic, 384), padTo(serverPublic, 384)...))
 	u := new(big.Int).SetBytes(uHash[:])
+	if u.Sign() == 0 {
+		return fmt.Errorf("SRP: invalid scrambling parameter")
+	}
 
 	// S = (B - k * g^x mod N)^(a + u*x) mod N
 	gx := new(big.Int).Exp(srpG, x, srpN)
@@ -566,6 +588,9 @@ func (c *AirPlayClient) completeSRPExchange(ctx context.Context, pin string, sal
 	exp := new(big.Int).Mul(u, x)
 	exp.Add(exp, a)
 	S := new(big.Int).Exp(diff, exp, srpN)
+	if S.Sign() == 0 {
+		return fmt.Errorf("SRP: invalid shared secret")
+	}
 
 	// K = H(S) — S uses natural (unpadded) byte representation
 	sHash := sha512.Sum512(S.Bytes())
@@ -599,17 +624,19 @@ func (c *AirPlayClient) completeSRPExchange(ctx context.Context, pin string, sal
 	}
 
 	m4 := tlv8Decode(m4Bytes)
-	if errTLV, ok := m4[tlvError]; ok {
-		return fmt.Errorf("pair-setup M4 error: %d", errTLV[0])
+	if code, ok := tlvErrorCode(m4); ok {
+		return fmt.Errorf("pair-setup M4 error: %d", code)
 	}
 
 	// Verify server proof: H(A, M1, K) — A unpadded
 	m2ProofInput := bytes.Join([][]byte{clientPublic, m1Proof[:], K}, nil)
 	m2ProofExpected := sha512.Sum512(m2ProofInput)
-	if serverProof, ok := m4[tlvProof]; ok {
-		if !bytes.Equal(serverProof, m2ProofExpected[:]) {
-			return fmt.Errorf("server proof mismatch")
-		}
+	serverProof, ok := m4[tlvProof]
+	if !ok || len(serverProof) != len(m2ProofExpected) {
+		return fmt.Errorf("pair-setup M4: missing or invalid server proof")
+	}
+	if subtle.ConstantTimeCompare(serverProof, m2ProofExpected[:]) != 1 {
+		return fmt.Errorf("server proof mismatch")
 	}
 
 	// M5: Exchange Ed25519 keys over encrypted channel
@@ -654,10 +681,35 @@ func (c *AirPlayClient) completeSRPExchange(ctx context.Context, pin string, sal
 	}
 
 	m6 := tlv8Decode(m6Bytes)
-	if errTLV, ok := m6[tlvError]; ok {
-		return fmt.Errorf("pair-setup M6 error: %d", errTLV[0])
+	if code, ok := tlvErrorCode(m6); ok {
+		return fmt.Errorf("pair-setup M6 error: %d", code)
 	}
 
+	m6Encrypted, ok := m6[tlvEncryptedData]
+	if !ok || len(m6Encrypted) < chacha20poly1305.Overhead {
+		return fmt.Errorf("pair-setup M6: missing encrypted identity")
+	}
+	m6Nonce := make([]byte, 12)
+	copy(m6Nonce[4:], "PS-Msg06")
+	m6Plain, err := aead.Open(nil, m6Nonce, m6Encrypted, nil)
+	if err != nil {
+		return fmt.Errorf("decrypt M6: %w", err)
+	}
+	m6Sub := tlv8Decode(m6Plain)
+	serverID := m6Sub[tlvIdentifier]
+	serverPub := m6Sub[tlvPublicKey]
+	serverSig := m6Sub[tlvSignature]
+	if len(serverID) == 0 || len(serverPub) != ed25519.PublicKeySize || len(serverSig) != ed25519.SignatureSize {
+		return fmt.Errorf("pair-setup M6: %w: invalid server identity TLV", ErrServerIdentityMismatch)
+	}
+	accessorySignKey := hkdfSHA512(K, []byte("Pair-Setup-Accessory-Sign-Salt"), []byte("Pair-Setup-Accessory-Sign-Info"), 32)
+	accessorySigned := bytes.Join([][]byte{accessorySignKey, serverID, serverPub}, nil)
+	if !ed25519.Verify(ed25519.PublicKey(serverPub), accessorySigned, serverSig) {
+		return fmt.Errorf("pair-setup M6: %w: invalid server signature", ErrServerIdentityMismatch)
+	}
+
+	c.PairKeys.ServerIdentifier = string(serverID)
+	c.PairKeys.ServerEd25519Public = append(ed25519.PublicKey(nil), serverPub...)
 	c.PairKeys.SharedSecret = K
 	return nil
 }
@@ -691,8 +743,8 @@ func (c *AirPlayClient) hapPairVerify(ctx context.Context) error {
 	}
 
 	v2 := tlv8Decode(v2Bytes)
-	if errTLV, ok := v2[tlvError]; ok {
-		return fmt.Errorf("pair-verify V2 error: %d", errTLV[0])
+	if code, ok := tlvErrorCode(v2); ok {
+		return fmt.Errorf("pair-verify V2 error: %d", code)
 	}
 
 	serverKeyData := v2[tlvPublicKey]
@@ -716,17 +768,44 @@ func (c *AirPlayClient) hapPairVerify(ctx context.Context) error {
 	// Derive session encryption key
 	verifyKey := hkdfSHA512(shared, []byte("Pair-Verify-Encrypt-Salt"), []byte("Pair-Verify-Encrypt-Info"), 32)
 
-	// Decrypt and verify server's response if encrypted data present
-	if len(serverEncrypted) > 0 {
+	// Decrypt and verify server's response
+	if len(serverEncrypted) < chacha20poly1305.Overhead {
+		return fmt.Errorf("V2: missing encrypted server proof")
+	}
+	{
 		aead, err := chacha20poly1305.New(verifyKey)
 		if err != nil {
 			return fmt.Errorf("chacha20: %w", err)
 		}
 		nonce := make([]byte, 12)
 		copy(nonce[4:], "PV-Msg02")
-		_, err = aead.Open(nil, nonce, serverEncrypted, nil)
+		v2Plain, err := aead.Open(nil, nonce, serverEncrypted, nil)
 		if err != nil {
 			return fmt.Errorf("decrypt V2: %w", err)
+		}
+		v2Sub := tlv8Decode(v2Plain)
+		serverID := v2Sub[tlvIdentifier]
+		serverSig := v2Sub[tlvSignature]
+		if len(serverID) == 0 || len(serverSig) != ed25519.SignatureSize {
+			return fmt.Errorf("pair-verify V2: %w: invalid server proof TLV", ErrServerIdentityMismatch)
+		}
+		var expectedServerPub ed25519.PublicKey
+		if c.PairKeys != nil && len(c.PairKeys.ServerEd25519Public) == ed25519.PublicKeySize {
+			expectedServerPub = c.PairKeys.ServerEd25519Public
+		} else if c.info != nil && len(c.info.PK) == ed25519.PublicKeySize {
+			expectedServerPub = ed25519.PublicKey(c.info.PK)
+		} else {
+			return fmt.Errorf("pair-verify V2: %w: no pinned or advertised server public key", ErrServerIdentityMismatch)
+		}
+		if c.PairKeys != nil && c.PairKeys.ServerIdentifier != "" && string(serverID) != c.PairKeys.ServerIdentifier {
+			return fmt.Errorf("pair-verify V2: %w: server identifier %q does not match pinned %q", ErrServerIdentityMismatch, string(serverID), c.PairKeys.ServerIdentifier)
+		}
+		if c.PairKeys != nil && len(c.PairKeys.ServerEd25519Public) == ed25519.PublicKeySize && c.info != nil && len(c.info.PK) == ed25519.PublicKeySize && !bytes.Equal(c.info.PK, c.PairKeys.ServerEd25519Public) {
+			return fmt.Errorf("pair-verify V2: %w: advertised /info public key does not match pinned identity", ErrServerIdentityMismatch)
+		}
+		v2SigInput := bytes.Join([][]byte{serverPublic[:], serverID, clientPublic[:]}, nil)
+		if !ed25519.Verify(expectedServerPub, v2SigInput, serverSig) {
+			return fmt.Errorf("pair-verify V2: %w: invalid server signature", ErrServerIdentityMismatch)
 		}
 	}
 
@@ -763,8 +842,8 @@ func (c *AirPlayClient) hapPairVerify(ctx context.Context) error {
 	// Check V4 response for TLV errors
 	if len(v4Bytes) > 0 {
 		v4 := tlv8Decode(v4Bytes)
-		if errTLV, ok := v4[tlvError]; ok {
-			return fmt.Errorf("pair-verify V4 error: %d", errTLV[0])
+		if code, ok := tlvErrorCode(v4); ok {
+			return fmt.Errorf("pair-verify V4 error: %d", code)
 		}
 		dbg("[PAIR-VERIFY] V4: response %d bytes, no error", len(v4Bytes))
 	} else {
@@ -912,7 +991,9 @@ func (c *AirPlayClient) rawPairVerify(ctx context.Context) error {
 
 	// Generate ephemeral X25519 key pair
 	var clientPrivate [32]byte
-	rand.Read(clientPrivate[:])
+	if _, err := rand.Read(clientPrivate[:]); err != nil {
+		return fmt.Errorf("generate X25519 private key: %w", err)
+	}
 	var clientPublic [32]byte
 	curve25519.ScalarBaseMult(&clientPublic, &clientPrivate)
 
@@ -964,13 +1045,20 @@ func (c *AirPlayClient) rawPairVerify(ctx context.Context) error {
 	copy(serverSigMsg[:32], serverPublic[:])
 	copy(serverSigMsg[32:], clientPublic[:])
 
-	// Use the server's Ed25519 public key from /info
-	if c.info == nil || len(c.info.PK) < 32 {
+	// Use the pinned server key when present, otherwise fall back to /info pk.
+	var serverEd25519Pub ed25519.PublicKey
+	if c.PairKeys != nil && len(c.PairKeys.ServerEd25519Public) == ed25519.PublicKeySize {
+		if c.info != nil && len(c.info.PK) >= 32 && !bytes.Equal(c.info.PK[:32], c.PairKeys.ServerEd25519Public) {
+			return fmt.Errorf("raw pair-verify: %w: advertised /info public key does not match pinned identity", ErrServerIdentityMismatch)
+		}
+		serverEd25519Pub = c.PairKeys.ServerEd25519Public
+	} else if c.info != nil && len(c.info.PK) >= 32 {
+		serverEd25519Pub = ed25519.PublicKey(c.info.PK[:32])
+	} else {
 		return fmt.Errorf("server Ed25519 public key not available (call GetInfo first)")
 	}
-	serverEd25519Pub := ed25519.PublicKey(c.info.PK[:32])
 	if !ed25519.Verify(serverEd25519Pub, serverSigMsg, serverSig) {
-		return fmt.Errorf("server signature verification failed")
+		return fmt.Errorf("%w: server signature verification failed", ErrServerIdentityMismatch)
 	}
 	dbg("[RAW-PV] server signature verified OK")
 

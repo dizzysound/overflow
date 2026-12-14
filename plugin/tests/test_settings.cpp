@@ -12,6 +12,9 @@
 #include <string>
 #include <utility>
 #include <vector>
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
 
 using namespace airplay;
 
@@ -552,3 +555,22 @@ TEST_CASE("merge_dialog_fields copies every dialog field and keeps the rest")
 	CHECK(target.saved_lead_ms == 210);
 	CHECK(target.video_need_ms == 40);
 }
+
+#ifndef _WIN32
+TEST_CASE("save_settings_file writes 0600 permissions on POSIX")
+{
+	const std::filesystem::path path = std::filesystem::temp_directory_path() / "overflow-settings-perm-test.json";
+	std::error_code ec;
+	std::filesystem::remove(path, ec);
+
+	Settings s;
+	s.ensure_display("AA:BB", "Lobby");
+	std::string err;
+	REQUIRE(save_settings_file(path.string(), s, &err));
+
+	struct stat st {};
+	REQUIRE(::stat(path.c_str(), &st) == 0);
+	CHECK((st.st_mode & 0777) == 0600);
+	std::filesystem::remove(path, ec);
+}
+#endif

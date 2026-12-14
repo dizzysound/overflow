@@ -36,6 +36,7 @@ struct HelperLaunch {
 	TimingMode timing = TimingMode::Auto;
 	int target_latency_ms = 0;          // 0: omit -target-latency-ms
 	std::string eld_encoder_path;       // empty: the helper's default, next to overflow-helper
+	bool disable_eld_encoder = false;
 	bool debug = false;
 	std::vector<std::string> extra_args; // appended last (tests)
 };

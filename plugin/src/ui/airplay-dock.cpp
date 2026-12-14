@@ -94,6 +94,13 @@ QString state_text(const airplay::DisplayRow &row)
 	return row.manual ? QStringLiteral("manual") : QStringLiteral("not found");
 }
 
+QString plain_tooltip(const QString &tip)
+{
+	if (tip.isEmpty())
+		return QString();
+	return QStringLiteral("<span style=\"white-space:pre\">%1</span>").arg(tip.toHtmlEscaped());
+}
+
 QString display_tooltip(const airplay::DisplayRow &row)
 {
 	// Leads with the full display name: the Display column elides long names
@@ -130,12 +137,12 @@ QTreeWidgetItem *make_display_item(const airplay::DisplayRow &row)
 	item->setFlags(item->flags() | Qt::ItemIsUserCheckable | Qt::ItemIsEditable);
 	item->setText(kName, QString::fromStdString(row.display_name));
 	item->setCheckState(kName, row.enabled ? Qt::Checked : Qt::Unchecked);
-	item->setToolTip(kName, display_tooltip(row));
+	item->setToolTip(kName, plain_tooltip(display_tooltip(row)));
 	item->setIcon(kStatus, light_icon(row.light));
 	item->setText(kStatus, state_text(row));
-	item->setToolTip(kStatus, QString::fromStdString(row.status_tooltip));
+	item->setToolTip(kStatus, plain_tooltip(QString::fromStdString(row.status_tooltip)));
 	item->setText(kAudio, row.audio_off ? QStringLiteral("no audio") : QString());
-	item->setToolTip(kAudio, QString::fromStdString(row.audio_reason));
+	item->setToolTip(kAudio, plain_tooltip(QString::fromStdString(row.audio_reason)));
 	return item;
 }
 
@@ -193,6 +200,7 @@ AirPlayDock::AirPlayDock(DockBackend *backend, QWidget *parent) : QWidget(parent
 
 	status_ = new QLabel;
 	status_->setObjectName(QStringLiteral("status"));
+	status_->setTextFormat(Qt::PlainText);
 	status_->setWordWrap(true);
 
 	tree_ = new DisplayTree;
@@ -227,6 +235,7 @@ AirPlayDock::AirPlayDock(DockBackend *backend, QWidget *parent) : QWidget(parent
 
 	hint_ = new QLabel;
 	hint_->setObjectName(QStringLiteral("hint"));
+	hint_->setTextFormat(Qt::PlainText);
 	hint_->setWordWrap(true);
 	QFont hint_font = hint_->font();
 	hint_font.setItalic(true);
@@ -302,7 +311,7 @@ void AirPlayDock::refresh()
 			parent->setFlags((parent->flags() | Qt::ItemIsUserCheckable) & ~Qt::ItemIsEditable);
 			parent->setText(kName, location);
 			parent->setCheckState(kName, check_state(group.check));
-			parent->setToolTip(kName, QStringLiteral("Select or deselect every display in %1").arg(location));
+			parent->setToolTip(kName, plain_tooltip(QStringLiteral("Select or deselect every display in %1").arg(location)));
 			QFont bold = parent->font(kName);
 			bold.setBold(true);
 			parent->setFont(kName, bold);

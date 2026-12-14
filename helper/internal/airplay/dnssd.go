@@ -86,23 +86,23 @@ func dnssdInstanceLabel(fqdn string) string {
 // address to choose from. When the resolved address is already local, the
 // lookup is skipped entirely.
 func deviceFromDNSSD(svc dnssdService) *AirPlayDevice {
+	if svc.Port == 0 {
+		return nil
+	}
 	var ip net.IP
 	var ips []net.IP
 	switch {
-	case svc.IPv4 != nil && !svc.IPv4.IsUnspecified():
+	case isUsableReceiverIP(svc.IPv4):
 		ips = []net.IP{svc.IPv4}
 		if !isAddressLocal(svc.IPv4) {
-			if extra := lookupAdditionalIPv4(svc.HostName); len(extra) > 0 {
+			if extra := filterUsableReceiverIPs(lookupAdditionalIPv4(svc.HostName)); len(extra) > 0 {
 				ips = dedupeIPv4(append(ips, extra...))
 			}
 		}
 		ip = selectDialAddress(dnssdInstanceLabel(svc.InstanceName), ips)
-	case svc.IPv6 != nil && !svc.IPv6.IsUnspecified() && !svc.IPv6.IsLinkLocalUnicast():
+	case isUsableReceiverIP(svc.IPv6):
 		ip = svc.IPv6
 	default:
-		return nil
-	}
-	if svc.Port == 0 {
 		return nil
 	}
 	records := make([]string, 0, len(svc.Keys))

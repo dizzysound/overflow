@@ -126,6 +126,8 @@ func resetLocalAddrCacheForTest() {
 // addressChoiceState tracks, per device name, whether the "dialing a
 // non-first-advertised address" info line has already been logged, so it is
 // emitted once per device rather than once per scan.
+const maxAddressChoiceNoted = 256
+
 var (
 	addressChoiceMu    sync.Mutex
 	addressChoiceNoted = map[string]bool{}
@@ -153,7 +155,12 @@ func selectDialAddress(name string, addrs []net.IP) net.IP {
 	if !chosen.Equal(addrs[0]) {
 		addressChoiceMu.Lock()
 		already := addressChoiceNoted[name]
-		addressChoiceNoted[name] = true
+		if !already {
+			if len(addressChoiceNoted) >= maxAddressChoiceNoted {
+				clear(addressChoiceNoted)
+			}
+			addressChoiceNoted[name] = true
+		}
 		addressChoiceMu.Unlock()
 		if !already {
 			log.Printf("[discovery] %q: dialing %s instead of the first-advertised %s (%s)",

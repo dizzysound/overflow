@@ -40,7 +40,6 @@ public:
 		std::string settings_file;     // obs_module_config_path("settings.json")
 		std::string creds_file;        // obs_module_config_path("credentials.json"), owned by the helper
 		std::string helper_exe;        // beside obs-overflow.dll
-		std::string eld_disabled_path; // a path that does not exist: turns AAC-ELD off
 	};
 
 	explicit Controller(Paths paths, QObject *parent = nullptr);

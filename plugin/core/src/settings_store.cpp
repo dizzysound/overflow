@@ -10,6 +10,14 @@
 #include <iterator>
 #include <system_error>
 
+#ifndef _WIN32
+#include <cerrno>
+#include <cstring>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
 namespace airplay {
 
 Settings load_settings_file(const std::string &path, std::string *warning)
@@ -55,6 +63,8 @@ bool save_settings_file(const std::string &path, const Settings &settings, std::
 	const std::filesystem::path p = std::filesystem::u8path(path);
 	const std::filesystem::path tmp = std::filesystem::u8path(path + ".tmp");
 	std::error_code ec;
+	const std::string text = settings_to_json(settings);
+#ifdef _WIN32
 	{
 		std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
 		if (!out) {
@@ -62,7 +72,6 @@ bool save_settings_file(const std::string &path, const Settings &settings, std::
 				*error = "could not write " + path + ".tmp";
 			return false;
 		}
-		const std::string text = settings_to_json(settings);
 		out.write(text.data(), static_cast<std::streamsize>(text.size()));
 		if (!out) {
 			if (error)
@@ -72,6 +81,40 @@ bool save_settings_file(const std::string &path, const Settings &settings, std::
 			return false;
 		}
 	}
+#else
+	{
+		const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0600);
+		if (fd < 0) {
+			if (error)
+				*error = "could not write " + path + ".tmp: " + std::strerror(errno);
+			return false;
+		}
+		bool write_ok = ::fchmod(fd, 0600) == 0;
+		size_t written = 0;
+		while (write_ok && written < text.size()) {
+			const ssize_t n = ::write(fd, text.data() + written, text.size() - written);
+			if (n < 0) {
+				if (errno == EINTR)
+					continue;
+				write_ok = false;
+				break;
+			}
+			written += static_cast<size_t>(n);
+		}
+		if (write_ok && ::fsync(fd) != 0)
+			write_ok = false;
+		const int saved_errno = errno;
+		if (::close(fd) != 0 && write_ok) {
+			write_ok = false;
+		}
+		if (!write_ok) {
+			if (error)
+				*error = "could not write " + path + ".tmp: " + std::strerror(saved_errno);
+			std::filesystem::remove(tmp, ec);
+			return false;
+		}
+	}
+#endif
 	std::filesystem::rename(tmp, p, ec); // replaces an existing file (MoveFileExW on Windows)
 	if (ec) {
 		if (error)

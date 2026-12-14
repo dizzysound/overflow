@@ -432,3 +432,46 @@ func fakeAttachedNetwork(t *testing.T, cidr string) {
 		return []net.Addr{&net.IPNet{IP: ip, Mask: ipNet.Mask}}, nil
 	}
 }
+
+func TestParseServiceEntryRejectsUnsafeIPsAndPorts(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		v4   []net.IP
+		v6   []net.IP
+		port int
+		want string
+	}{
+		{name: "loopback v4", v4: []net.IP{net.ParseIP("127.0.0.1")}, port: 7000},
+		{name: "loopback v6", v6: []net.IP{net.ParseIP("::1")}, port: 7000},
+		{name: "ipv4-mapped loopback", v6: []net.IP{net.ParseIP("::ffff:127.0.0.1")}, port: 7000},
+		{name: "link-local v4 metadata", v4: []net.IP{net.ParseIP("169.254.169.254")}, port: 7000},
+		{name: "ipv4-mapped link-local", v6: []net.IP{net.ParseIP("::ffff:169.254.169.254")}, port: 7000},
+		{name: "unspecified", v4: []net.IP{net.IPv4zero}, port: 7000},
+		{name: "multicast", v4: []net.IP{net.ParseIP("224.0.0.251")}, port: 7000},
+		{name: "zero port", v4: []net.IP{net.ParseIP("192.168.1.50")}, port: 0},
+		{name: "port too high", v4: []net.IP{net.ParseIP("192.168.1.50")}, port: 65536},
+		{
+			name: "filters unsafe and keeps safe",
+			v4:   []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("169.254.10.5"), net.ParseIP("192.168.1.50")},
+			port: 7000,
+			want: "192.168.1.50",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			entry := zeroconf.NewServiceEntry("Test", "_airplay._tcp", "local.")
+			entry.Port = tc.port
+			entry.AddrIPv4 = tc.v4
+			entry.AddrIPv6 = tc.v6
+			dev := parseServiceEntry(entry)
+			if tc.want == "" {
+				if dev != nil {
+					t.Fatalf("parseServiceEntry returned %+v, want nil", dev)
+				}
+				return
+			}
+			if dev == nil || dev.IP != tc.want {
+				t.Fatalf("parseServiceEntry = %+v, want IP %q", dev, tc.want)
+			}
+		})
+	}
+}

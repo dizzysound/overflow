@@ -13,11 +13,13 @@ import (
 // SavedCredentials holds the persistent pairing credentials and optional
 // screencast restore state for a single device.
 type SavedCredentials struct {
-	PairingID       string          `json:"pairing_id"`
-	Ed25519Public   []byte          `json:"ed25519_public"`
-	Ed25519Seed     []byte          `json:"ed25519_seed"` // 32-byte seed (private key is derived from this)
-	PairingProtocol PairingProtocol `json:"pairing_protocol,omitempty"`
-	RestoreToken    string          `json:"restore_token,omitempty"`
+	PairingID           string          `json:"pairing_id"`
+	Ed25519Public       []byte          `json:"ed25519_public"`
+	Ed25519Seed         []byte          `json:"ed25519_seed"` // 32-byte seed (private key is derived from this)
+	ServerIdentifier    string          `json:"server_identifier,omitempty"`
+	ServerEd25519Public []byte          `json:"server_ed25519_public,omitempty"`
+	PairingProtocol     PairingProtocol `json:"pairing_protocol,omitempty"`
+	RestoreToken        string          `json:"restore_token,omitempty"`
 }
 
 // PairingProtocol is the pair-verify wire protocol negotiated when credentials
@@ -83,11 +85,17 @@ func (c *AirPlayClient) RestorePairingCredentials(saved *SavedCredentials) error
 		return fmt.Errorf("saved credentials contain unknown pairing protocol %q", protocol)
 	}
 
+	if len(saved.ServerEd25519Public) != 0 && len(saved.ServerEd25519Public) != ed25519.PublicKeySize {
+		return fmt.Errorf("saved credentials contain invalid server public key length %d", len(saved.ServerEd25519Public))
+	}
+
 	pub, priv := saved.Ed25519Keys()
 	c.PairingID = saved.PairingID
 	c.PairKeys = &PairKeys{
-		Ed25519Public:  append(ed25519.PublicKey(nil), pub...),
-		Ed25519Private: append(ed25519.PrivateKey(nil), priv...),
+		Ed25519Public:       append(ed25519.PublicKey(nil), pub...),
+		Ed25519Private:      append(ed25519.PrivateKey(nil), priv...),
+		ServerIdentifier:    saved.ServerIdentifier,
+		ServerEd25519Public: append(ed25519.PublicKey(nil), saved.ServerEd25519Public...),
 	}
 	return nil
 }
@@ -129,6 +137,28 @@ func (cs *CredentialStore) Lookup(deviceID string) *SavedCredentials {
 	return creds
 }
 
+// LookupFold returns saved credentials for a device, falling back to a
+// case-insensitive deviceID match for the file backend.
+func (cs *CredentialStore) LookupFold(deviceID string) *SavedCredentials {
+	if deviceID == "" {
+		return nil
+	}
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	creds, err := cs.backend.Lookup(deviceID)
+	if err == nil && creds != nil {
+		return creds
+	}
+	if fb, ok := cs.backend.(*fileBackend); ok {
+		for id, entry := range fb.devices {
+			if strings.EqualFold(id, deviceID) && entry != nil {
+				return entry
+			}
+		}
+	}
+	return nil
+}
+
 // Len returns the number of stored credential entries.
 // Only supported by the file backend; returns 0 for other backends.
 func (cs *CredentialStore) Len() int {
@@ -142,19 +172,28 @@ func (cs *CredentialStore) Len() int {
 
 // Save stores credentials for a device.
 func (cs *CredentialStore) Save(deviceID string, pairingID string, pub ed25519.PublicKey, priv ed25519.PrivateKey) error {
-	return cs.savePairing(deviceID, pairingID, pub, priv, PairingProtocolUnknown)
+	return cs.savePairing(deviceID, pairingID, pub, priv, PairingProtocolUnknown, "", nil, false)
 }
 
 // SavePairing stores credentials together with the protocol which actually
-// completed. New production call sites should use this instead of Save.
+// completed. New production call sites should use this or SavePairingWithServer.
 func (cs *CredentialStore) SavePairing(deviceID string, pairingID string, pub ed25519.PublicKey, priv ed25519.PrivateKey, protocol PairingProtocol) error {
 	if protocol != PairingProtocolHAP && protocol != PairingProtocolRaw {
 		return fmt.Errorf("cannot save unknown pairing protocol %q", protocol)
 	}
-	return cs.savePairing(deviceID, pairingID, pub, priv, protocol)
+	return cs.savePairing(deviceID, pairingID, pub, priv, protocol, "", nil, false)
 }
 
-func (cs *CredentialStore) savePairing(deviceID string, pairingID string, pub ed25519.PublicKey, priv ed25519.PrivateKey, protocol PairingProtocol) error {
+// SavePairingWithServer stores credentials together with the negotiated wire
+// protocol and pinned receiver identity.
+func (cs *CredentialStore) SavePairingWithServer(deviceID string, pairingID string, pub ed25519.PublicKey, priv ed25519.PrivateKey, protocol PairingProtocol, serverID string, serverPub ed25519.PublicKey) error {
+	if protocol != PairingProtocolHAP && protocol != PairingProtocolRaw {
+		return fmt.Errorf("cannot save unknown pairing protocol %q", protocol)
+	}
+	return cs.savePairing(deviceID, pairingID, pub, priv, protocol, serverID, serverPub, true)
+}
+
+func (cs *CredentialStore) savePairing(deviceID string, pairingID string, pub ed25519.PublicKey, priv ed25519.PrivateKey, protocol PairingProtocol, serverID string, serverPub ed25519.PublicKey, setServer bool) error {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
 
@@ -170,6 +209,14 @@ func (cs *CredentialStore) savePairing(deviceID string, pairingID string, pub ed
 	creds.Ed25519Seed = append([]byte(nil), priv.Seed()...)
 	if protocol != PairingProtocolUnknown {
 		creds.PairingProtocol = protocol
+	}
+	if setServer {
+		creds.ServerIdentifier = serverID
+		if len(serverPub) > 0 {
+			creds.ServerEd25519Public = append([]byte(nil), serverPub...)
+		} else {
+			creds.ServerEd25519Public = nil
+		}
 	}
 	return cs.backend.Save(deviceID, creds)
 }
@@ -236,9 +283,36 @@ func (fb *fileBackend) persist() error {
 	if err != nil {
 		return fmt.Errorf("marshal credential store: %w", err)
 	}
-	if err := os.WriteFile(fb.path, data, 0600); err != nil {
+	tmp, err := os.CreateTemp(dir, ".credentials-*.tmp")
+	if err != nil {
+		return fmt.Errorf("create temp credential store: %w", err)
+	}
+	tmpPath := tmp.Name()
+	cleanupTmp := true
+	defer func() {
+		if cleanupTmp {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if err := tmp.Chmod(0600); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("chmod credential store: %w", err)
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
 		return fmt.Errorf("write credential store: %w", err)
 	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("sync credential store: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("close credential store: %w", err)
+	}
+	if err := os.Rename(tmpPath, fb.path); err != nil {
+		return fmt.Errorf("rename credential store: %w", err)
+	}
+	cleanupTmp = false
 	return nil
 }
 

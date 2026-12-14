@@ -582,7 +582,13 @@ func (c *AirPlayClient) setupMirrorSession(ctx context.Context, cfg StreamConfig
 	// PTP sessions instead use the receiver's advertised network clock.
 	receiverClock := newReceiverClockGate(time.Now().Add(receiverClockSyncWait))
 	if timingProtocol == timingProtocolNTP {
-		go ntpTimingResponder(sessionCtx, timingConn, receiverClock.markSynced)
+		var receiverIP net.IP
+		if tcpAddr, ok := c.conn.RemoteAddr().(*net.TCPAddr); ok && tcpAddr.IP != nil {
+			receiverIP = tcpAddr.IP
+		} else {
+			receiverIP = net.ParseIP(c.host)
+		}
+		go ntpTimingResponder(sessionCtx, timingConn, receiverIP, receiverClock.markSynced)
 	}
 
 	// The transport currently exposes no semantic connection-latency hint, so
@@ -736,7 +742,7 @@ func (c *AirPlayClient) setupMirrorSession(ctx context.Context, cfg StreamConfig
 		return nil
 	}
 	observeEventPort := func(response map[string]interface{}) {
-		if port := plistInt(response["eventPort"]); port > 0 {
+		if port := plistInt(response["eventPort"]); validPort(port) {
 			receiverEventPort = port
 		}
 	}
@@ -746,7 +752,7 @@ func (c *AirPlayClient) setupMirrorSession(ctx context.Context, cfg StreamConfig
 			return
 		}
 		receiverTimingPort := plistInt(response["timingPort"])
-		if receiverTimingPort <= 0 {
+		if !validPort(receiverTimingPort) {
 			return
 		}
 		timingProbesStarted = true
@@ -1094,7 +1100,9 @@ func (c *AirPlayClient) setupMirrorSession(ctx context.Context, cfg StreamConfig
 			}
 			streamType := plistInt(stream["type"])
 			if streamType == 110 {
-				dataPort = plistInt(stream["dataPort"])
+				if port := plistInt(stream["dataPort"]); validPort(port) {
+					dataPort = port
+				}
 			}
 		}
 	}
@@ -1412,6 +1420,9 @@ func (s *MirrorSession) StreamFrames(ctx context.Context, capture *ScreenCapture
 				s.videoWidth, s.videoHeight = w, h
 			}
 			avcC := buildAVCCConfig(latestSPS, latestPPS)
+			if avcC == nil {
+				return fmt.Errorf("invalid H.264 parameter sets (sps=%d pps=%d)", len(latestSPS), len(latestPPS))
+			}
 			if frameCount < 20 {
 				dbg("[STREAM] sending codec frame avcC len=%d hdr=%02x", len(avcC), avcC[:min(8, len(avcC))])
 			}
@@ -1890,7 +1901,11 @@ func spsDimensions(sps []byte) (width, height int, ok bool) {
 		r.readBit() // delta_pic_order_always_zero_flag
 		r.readSE()  // offset_for_non_ref_pic
 		r.readSE()  // offset_for_top_to_bottom_field
-		for n := r.readUE(); n > 0; n-- {
+		n := r.readUE()
+		if r.err || n > 255 {
+			return 0, 0, false
+		}
+		for ; n > 0 && !r.err; n-- {
 			r.readSE() // offset_for_ref_frame[i]
 		}
 	}
@@ -1932,6 +1947,9 @@ func spsDimensions(sps []byte) (width, height int, ok bool) {
 // buildAVCCConfig builds an AVCDecoderConfigurationRecord (avcC) from raw SPS and PPS.
 // Includes 4-byte trailer (02 00 00 00) observed in iPhone captures.
 func buildAVCCConfig(sps, pps []byte) []byte {
+	if len(sps) < 4 || len(sps) > 0xffff || len(pps) > 0xffff {
+		return nil
+	}
 	avcCLen := 6 + 2 + len(sps) + 1 + 2 + len(pps)
 	payload := make([]byte, avcCLen+4) // +4 for trailer
 	payload[0] = 0x01                  // configurationVersion = 1
@@ -2348,23 +2366,31 @@ func localIPForConnection(conn net.Conn) (string, error) {
 	return address.IP.String(), nil
 }
 
+func validPort(port int) bool {
+	return port >= 1 && port <= 65535
+}
+
 // plistStreamPorts extracts RTP/RTCP ports from either legacy stream fields or
 // modern streamConnections dictionaries.
 func plistStreamPorts(stream map[string]interface{}) (dataPort, controlPort int) {
-	dataPort = plistInt(stream["dataPort"])
-	controlPort = plistInt(stream["controlPort"])
+	if port := plistInt(stream["dataPort"]); validPort(port) {
+		dataPort = port
+	}
+	if port := plistInt(stream["controlPort"]); validPort(port) {
+		controlPort = port
+	}
 
 	streamConnections, ok := stream["streamConnections"].(map[string]interface{})
 	if !ok {
 		return dataPort, controlPort
 	}
 	if rtp, ok := streamConnections["streamConnectionTypeRTP"].(map[string]interface{}); ok {
-		if port := plistInt(rtp["streamConnectionKeyPort"]); port > 0 {
+		if port := plistInt(rtp["streamConnectionKeyPort"]); validPort(port) {
 			dataPort = port
 		}
 	}
 	if rtcp, ok := streamConnections["streamConnectionTypeRTCP"].(map[string]interface{}); ok {
-		if port := plistInt(rtcp["streamConnectionKeyPort"]); port > 0 {
+		if port := plistInt(rtcp["streamConnectionKeyPort"]); validPort(port) {
 			controlPort = port
 		}
 	}
@@ -2423,9 +2449,17 @@ func (s *MirrorSession) AudioStream() *AudioStream {
 	return s.audioStream
 }
 
-// ntpTimingResponder replies to NTP timing requests from the Apple TV.
+func udpPacketFromPeer(addr net.Addr, expectedIP net.IP) bool {
+	if len(expectedIP) == 0 {
+		return true
+	}
+	peer, ok := addr.(*net.UDPAddr)
+	return ok && peer.IP.Equal(expectedIP)
+}
+
+// ntpTimingResponder replies to NTP timing requests from the expected receiver.
 // onReply, if non-nil, is called after each timing reply is sent.
-func ntpTimingResponder(ctx context.Context, conn net.PacketConn, onReply func()) {
+func ntpTimingResponder(ctx context.Context, conn net.PacketConn, receiverIP net.IP, onReply func()) {
 	buf := make([]byte, 128)
 	for {
 		select {
@@ -2442,6 +2476,10 @@ func ntpTimingResponder(ctx context.Context, conn net.PacketConn, onReply func()
 			}
 			dbg("[NTP] read error: %v", err)
 			return
+		}
+		if !udpPacketFromPeer(addr, receiverIP) {
+			dbg("[NTP] ignoring packet from unexpected peer %v", addr)
+			continue
 		}
 		dbg("[NTP] received %d bytes from %s: %02x", n, addr, buf[:min(n, 32)])
 
@@ -2850,16 +2888,26 @@ func newStreamConnectionID(r io.Reader, avoid int64) (int64, error) {
 
 func generateUUID() string {
 	b := make([]byte, 16)
-	rand.Read(b)
+	if _, err := rand.Read(b); err != nil {
+		panic(fmt.Sprintf("generate UUID: %v", err))
+	}
 	b[6] = (b[6] & 0x0f) | 0x40 // Version 4
 	b[8] = (b[8] & 0x3f) | 0x80 // Variant 10
 	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x",
 		b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
+func isSensitivePlistKey(key string) bool {
+	switch strings.ToLower(key) {
+	case "shk", "shiv", "ekey", "eiv":
+		return true
+	default:
+		return false
+	}
+}
+
 // debugDumpPlist logs a plist map in a stable key order, summarising byte
-// slices by length and hex prefix. Lets the whole SETUP descriptor be diffed
-// between receiver configurations that accept it and ones that reject it.
+// slices by length and hex prefix (and fingerprinting sensitive key fields).
 func debugDumpPlist(label string, m map[string]interface{}) {
 	if !DebugMode() {
 		return
@@ -2874,7 +2922,11 @@ func debugDumpPlist(label string, m map[string]interface{}) {
 	for _, k := range keys {
 		switch v := m[k].(type) {
 		case []byte:
-			dbg("[SETUP]   %s = <%d bytes> %s", k, len(v), hex.EncodeToString(v[:min(len(v), 16)]))
+			if isSensitivePlistKey(k) {
+				dbg("[SETUP]   %s = %s", k, keyFingerprint(v))
+			} else {
+				dbg("[SETUP]   %s = <%d bytes> %s", k, len(v), hex.EncodeToString(v[:min(len(v), 16)]))
+			}
 		case map[string]interface{}:
 			inner := make([]string, 0, len(v))
 			for ik := range v {

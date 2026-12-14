@@ -98,8 +98,10 @@ func TestReceiverPairingStateSavedHAPVerify(t *testing.T) {
 	savedClient := &AirPlayClient{
 		PairingID: client.PairingID,
 		PairKeys: &PairKeys{
-			Ed25519Public:  append(ed25519.PublicKey(nil), client.PairKeys.Ed25519Public...),
-			Ed25519Private: append(ed25519.PrivateKey(nil), client.PairKeys.Ed25519Private...),
+			Ed25519Public:       append(ed25519.PublicKey(nil), client.PairKeys.Ed25519Public...),
+			Ed25519Private:      append(ed25519.PrivateKey(nil), client.PairKeys.Ed25519Private...),
+			ServerIdentifier:    client.PairKeys.ServerIdentifier,
+			ServerEd25519Public: append(ed25519.PublicKey(nil), client.PairKeys.ServerEd25519Public...),
 		},
 	}
 	secondState := newReceiverPairingTestState(t, "4827", store)

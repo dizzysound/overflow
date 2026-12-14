@@ -146,3 +146,37 @@ func TestReadEncryptedErrorRequiresCompleteBody(t *testing.T) {
 		t.Fatalf("truncated encrypted error was misclassified as HTTP status: %v", err)
 	}
 }
+
+func TestParseHTTPHeaderRejectsMalformedAndDuplicateContentLength(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		header string
+	}{
+		{name: "non-numeric", header: "RTSP/1.0 200 OK\r\nContent-Length: 12abc\r\n\r\n"},
+		{name: "empty", header: "RTSP/1.0 200 OK\r\nContent-Length: \r\n\r\n"},
+		{name: "duplicate equal", header: "RTSP/1.0 200 OK\r\nContent-Length: 5\r\nContent-Length: 5\r\n\r\n"},
+		{name: "duplicate conflicting", header: "RTSP/1.0 200 OK\r\nContent-Length: 5\r\nContent-Length: 10\r\n\r\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, _, _, err := parseHTTPHeader(tc.header); err == nil {
+				t.Fatalf("expected parseHTTPHeader error for %s", tc.name)
+			}
+		})
+	}
+}
+
+func TestValidateOutgoingRequestRejectsCRLFInjection(t *testing.T) {
+	c := &AirPlayClient{}
+	if _, _, err := c.httpRequestOnce("GET\r\nEvil: 1", "/info", "", nil, time.Second); err == nil {
+		t.Fatal("expected CRLF in method to be rejected")
+	}
+	if _, _, err := c.rtspRequestOnce("SETUP", "rtsp://host/1\r\nEvil: 1", "", nil, nil); err == nil {
+		t.Fatal("expected CRLF in URI to be rejected")
+	}
+	if _, err := c.rawRequest("POST", "/pair-verify", "application/octet-stream", nil, map[string]string{"X-Test": "ok\r\nEvil: 1"}); err == nil {
+		t.Fatal("expected CRLF in header value to be rejected")
+	}
+	if _, _, err := c.httpRequestOnce("GET", "/info", "", nil, time.Second, map[string]string{"Bad:Key": "1"}); err == nil {
+		t.Fatal("expected colon in header key to be rejected")
+	}
+}

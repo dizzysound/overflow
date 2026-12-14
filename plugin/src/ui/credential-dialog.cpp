@@ -24,6 +24,7 @@ CredentialDialog::CredentialDialog(const QString &display_name, const QString &k
 			 : QStringLiteral("Enter the code shown on the %1 TV.").arg(display_name);
 	auto *label = new QLabel(text);
 	label->setObjectName(QStringLiteral("prompt"));
+	label->setTextFormat(Qt::PlainText);
 	label->setWordWrap(true);
 
 	value_ = new QLineEdit;

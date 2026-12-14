@@ -131,3 +131,40 @@ func TestDebugLoggingNeverLeaksKeyMaterial(t *testing.T) {
 		t.Error("expected fingerprinted pair-verify shared secret line, got none")
 	}
 }
+
+func TestDebugDumpPlistRedactsSensitiveKeys(t *testing.T) {
+	var logBuf bytes.Buffer
+	prevOutput := log.Writer()
+	prevFlags := log.Flags()
+	log.SetOutput(&logBuf)
+	log.SetFlags(0)
+	t.Cleanup(func() {
+		log.SetOutput(prevOutput)
+		log.SetFlags(prevFlags)
+	})
+
+	prevDebug := DebugMode()
+	SetDebugMode(true)
+	t.Cleanup(func() { SetDebugMode(prevDebug) })
+
+	shk := []byte("0123456789abcdef0123456789abcdef")
+	shiv := []byte("fedcba9876543210")
+	ekey := []byte("supersecret-ekey-value-1234567890")
+	eiv := []byte("supersecret-eiv1")
+	debugDumpPlist("sensitive", map[string]interface{}{
+		"shk":  shk,
+		"shiv": shiv,
+		"ekey": ekey,
+		"eiv":  eiv,
+	})
+
+	out := logBuf.String()
+	for name, secret := range map[string][]byte{"shk": shk, "shiv": shiv, "ekey": ekey, "eiv": eiv} {
+		if strings.Contains(out, hex.EncodeToString(secret[:min(len(secret), 8)])) {
+			t.Fatalf("debugDumpPlist leaked raw prefix of %s: %s", name, out)
+		}
+	}
+	if !strings.Contains(out, "shk = fp=") || !strings.Contains(out, "ekey = fp=") {
+		t.Fatalf("debugDumpPlist did not fingerprint sensitive keys: %s", out)
+	}
+}

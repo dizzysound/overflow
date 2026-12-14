@@ -241,9 +241,10 @@ func main() {
 		if client.PairKeys == nil {
 			return
 		}
-		if err := credStore.SavePairing(info.DeviceID, client.PairingID,
+		if err := credStore.SavePairingWithServer(info.DeviceID, client.PairingID,
 			client.PairKeys.Ed25519Public, client.PairKeys.Ed25519Private,
-			client.PairingProtocol()); err != nil {
+			client.PairingProtocol(),
+			client.PairKeys.ServerIdentifier, client.PairKeys.ServerEd25519Public); err != nil {
 			log.Printf("warning: failed to save credentials: %v", err)
 		} else {
 			log.Printf("credentials saved (%s)", *credBackend)

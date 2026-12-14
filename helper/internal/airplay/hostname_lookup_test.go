@@ -3,6 +3,7 @@ package airplay
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"testing"
 )
@@ -143,5 +144,39 @@ func TestLookupAdditionalIPv4CachesPerHost(t *testing.T) {
 	}
 	if calls != 2 {
 		t.Fatalf("lookupHostIPv4 called %d times after a distinct host, want 2", calls)
+	}
+}
+
+func TestLookupAdditionalIPv4RejectsNonLocalAndCapsCache(t *testing.T) {
+	defer resetHostLookupTestState(t)()
+
+	called := false
+	lookupHostIPv4 = func(ctx context.Context, host string) ([]net.IP, error) {
+		called = true
+		return []net.IP{net.ParseIP("10.20.0.164"), net.ParseIP("127.0.0.1")}, nil
+	}
+
+	for _, host := range []string{"", ".", ".local", ".local.", "evil.example.com", "169.254.169.254"} {
+		if got := lookupAdditionalIPv4(host); len(got) != 0 {
+			t.Fatalf("lookupAdditionalIPv4(%q) = %v, want nil", host, got)
+		}
+	}
+	if called {
+		t.Fatal("lookupHostIPv4 should not be called for non-.local hostnames")
+	}
+
+	got := lookupAdditionalIPv4("panel.local.")
+	if len(got) != 1 || got[0].String() != "10.20.0.164" {
+		t.Fatalf("panel.local. = %v, want filtered [10.20.0.164]", got)
+	}
+
+	for i := 0; i < maxHostLookupCacheEntries+20; i++ {
+		lookupAdditionalIPv4(fmt.Sprintf("tv-%d.local", i))
+	}
+	hostLookupMu.Lock()
+	cacheLen := len(hostLookupCache)
+	hostLookupMu.Unlock()
+	if cacheLen > maxHostLookupCacheEntries {
+		t.Fatalf("hostLookupCache grew to %d, want <= %d", cacheLen, maxHostLookupCacheEntries)
 	}
 }

@@ -155,6 +155,19 @@ PlasmoidItem {
         executable.connectSource(cmd)
     }
 
+    function runCtlWithStdin(args, stdinValue, action) {
+        var quotedArgs = ["-credential-stdin"]
+        for (var i = 0; i < args.length; i++) {
+            quotedArgs.push(root.shellQuote(args[i]))
+        }
+        // Pass credential via shell builtin printf on stdin so it never appears
+        // in doubletake-ctl's argv or process list.
+        var cmd = "printf '%s\\n' " + root.shellQuote(stdinValue) + " | " + root.ctlBinary + " " + quotedArgs.join(" ")
+        if (!root.pendingCommands) root.pendingCommands = new Object()
+        root.pendingCommands[cmd] = action
+        executable.connectSource(cmd)
+    }
+
     function shellQuote(value) {
         return "'" + String(value).replace(/'/g, "'\"'\"'") + "'"
     }
@@ -170,7 +183,7 @@ PlasmoidItem {
         if (!root.credentialIsValid(value) || target === "") {
             return false
         }
-        root.runCtl(["connect", target, value], "pin")
+        root.runCtlWithStdin(["connect", target], value, "pin")
         return true
     }
 
@@ -381,6 +394,7 @@ PlasmoidItem {
                     text: root.needsPassword
                           ? "Enter the configured password for " + (root.credentialDevice || "the device")
                           : "Enter the PIN shown on " + (root.credentialDevice || "the device")
+                    textFormat: Text.PlainText
                     wrapMode: Text.WordWrap
                     horizontalAlignment: Text.AlignHCenter
                 }
@@ -456,6 +470,7 @@ PlasmoidItem {
                 PlasmaComponents.Label {
                     Layout.fillWidth: true
                     text: root.errorText
+                    textFormat: Text.PlainText
                     color: Kirigami.Theme.negativeTextColor
                     wrapMode: Text.WordWrap
                     font.pointSize: Kirigami.Theme.smallFont.pointSize
@@ -501,6 +516,7 @@ PlasmoidItem {
                                 PlasmaComponents.Label {
                                     Layout.fillWidth: true
                                     text: modelData.name
+                                    textFormat: Text.PlainText
                                     elide: Text.ElideRight
                                     font.bold: deviceDelegate.isThisDeviceStreaming
                                 }
@@ -508,6 +524,7 @@ PlasmoidItem {
                                 PlasmaComponents.Label {
                                     Layout.fillWidth: true
                                     text: modelData.model + " · " + modelData.ip
+                                    textFormat: Text.PlainText
                                     elide: Text.ElideRight
                                     font: Kirigami.Theme.smallFont
                                     opacity: 0.6

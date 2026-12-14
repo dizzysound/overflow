@@ -63,6 +63,7 @@ public:
 	using PromptSink = std::function<void(const CredentialPrompt &)>;
 
 	DisplayListModel(Settings &settings, const SecretProtector &secrets, CommandSink send, PromptSink prompt);
+	~DisplayListModel();
 
 	void apply(const Event &event);
 	// The helper process was (re)started: forget its devices and display states.
