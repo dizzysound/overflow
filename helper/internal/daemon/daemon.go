@@ -1101,9 +1101,9 @@ func (d *Daemon) connectAndStream(ctx context.Context, entry *activeStream, targ
 
 	log.Printf("[daemon] connected to %s (model: %s, deviceID: %s)", info.Name, info.Model, deviceID)
 
-	pairWithCredentialValue := func(value string) error {
+	pairWithCredentialFunc := func(value string, pair func(context.Context, string) error) error {
 		credential = value
-		if err := client.Pair(ctx, value); err != nil {
+		if err := pair(ctx, value); err != nil {
 			return err
 		}
 		if client.PairKeys != nil {
@@ -1117,6 +1117,10 @@ func (d *Daemon) connectAndStream(ctx context.Context, entry *activeStream, targ
 			}
 		}
 		return nil
+	}
+
+	pairWithCredentialValue := func(value string) error {
+		return pairWithCredentialFunc(value, client.Pair)
 	}
 
 	waitForCredential := func(kind CredentialKind) (string, error) {
@@ -1244,7 +1248,7 @@ func (d *Daemon) connectAndStream(ctx context.Context, entry *activeStream, targ
 				pin = value
 			}
 			password := credential
-			if err := pairWithCredentialValue(pin); err != nil {
+			if err := pairWithCredentialFunc(pin, client.PairWithPIN); err != nil {
 				return fmt.Errorf("%s pairing: %w", CredentialKindPIN, err)
 			}
 			credential = password
