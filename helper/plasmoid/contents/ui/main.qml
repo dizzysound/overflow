@@ -160,8 +160,9 @@ PlasmoidItem {
         for (var i = 0; i < args.length; i++) {
             quotedArgs.push(root.shellQuote(args[i]))
         }
-        // Pass credential via shell builtin printf on stdin so it never appears
-        // in doubletake-ctl's argv or process list.
+        // The credential reaches doubletake-ctl on stdin, so ctl's own argv is clean.
+        // Known limit: the short-lived sh -c wrapper still carries it in its argv,
+        // because the Plasma executable engine has no stdin channel.
         var cmd = "printf '%s\\n' " + root.shellQuote(stdinValue) + " | " + root.ctlBinary + " " + quotedArgs.join(" ")
         if (!root.pendingCommands) root.pendingCommands = new Object()
         root.pendingCommands[cmd] = action
