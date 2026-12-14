@@ -660,16 +660,11 @@ func (s *BroadcastSink) Read(p []byte) (int, error) {
 	s.headOffset += n
 	s.queuedBytes -= n
 	if s.headOffset == len(chunk) {
-		if len(s.queue) == 1 {
-			s.queue[0] = nil
-			s.queue = s.queue[:0]
-		} else {
-			copy(s.queue, s.queue[1:])
-			last := len(s.queue) - 1
-			s.queue[last] = nil
-			s.queue = s.queue[:last]
-		}
-		if cap(s.queue) > 64 && len(s.queue) == 0 {
+		// O(1) dequeue: clear the consumed slot and advance the slice. append
+		// compacts into a fresh array when the capacity at the tail runs out.
+		s.queue[0] = nil
+		s.queue = s.queue[1:]
+		if len(s.queue) == 0 && cap(s.queue) > 64 {
 			s.queue = nil
 		}
 		s.headOffset = 0

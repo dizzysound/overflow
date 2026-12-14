@@ -118,7 +118,6 @@ type eldEncoder struct {
 	resCh      chan eldEncodeRes
 	stopWorker chan struct{}
 	workerDone chan struct{}
-	timer      *time.Timer
 
 	mu     sync.Mutex // serializes Encode
 	failed error      // set after any encode failure; later calls return it
@@ -175,13 +174,6 @@ func newELDEncoder() (*eldEncoder, error) {
 	childStdout.Close()
 	go forwardELDEncoderStderr(stderrR)
 
-	timer := time.NewTimer(eldEncoderTimeout)
-	if !timer.Stop() {
-		select {
-		case <-timer.C:
-		default:
-		}
-	}
 	e := &eldEncoder{
 		cmd:        cmd,
 		stdin:      parentStdin,
@@ -193,7 +185,6 @@ func newELDEncoder() (*eldEncoder, error) {
 		resCh:      make(chan eldEncodeRes, 1),
 		stopWorker: make(chan struct{}),
 		workerDone: make(chan struct{}),
-		timer:      timer,
 	}
 	go func() {
 		_ = cmd.Wait()
@@ -317,24 +308,25 @@ func (e *eldEncoder) Encode(pcm, out []byte) (int, error) {
 		return 0, e.failed
 	}
 
-	e.timer.Reset(eldEncoderTimeout)
+	// A fresh timer per request: reusing one can leave a stale tick in its
+	// channel under GODEBUG=asynctimerchan=1 and fire a false timeout.
+	timer := time.NewTimer(eldEncoderTimeout)
+	defer timer.Stop()
 	e.reqCh <- eldEncodeReq{pcm: pcm, out: out}
 
 	var n int
 	var err error
 	select {
 	case res := <-e.resCh:
-		e.timer.Stop()
 		n, err = res.n, res.err
 	case <-e.exited:
-		e.timer.Stop()
 		res := <-e.resCh
 		if res.err != nil {
 			err = fmt.Errorf("encode AAC-ELD: encoder exited: %w", res.err)
 		} else {
 			n = res.n
 		}
-	case <-e.timer.C:
+	case <-timer.C:
 		e.kill()
 		<-e.resCh
 		err = fmt.Errorf("encode AAC-ELD: eld-encoder did not respond within %v", eldEncoderTimeout)
@@ -375,6 +367,5 @@ func (e *eldEncoder) Close() {
 		close(e.stopWorker)
 		e.mu.Unlock()
 		<-e.workerDone
-		e.timer.Stop()
 	})
 }

@@ -1743,11 +1743,13 @@ func findStartCode(b []byte, from int) int {
 		return -1
 	}
 	pos3 := from + rel
+	// A 4-byte start code (00 00 00 01) ending exactly at the end of b is
+	// complete, so test it before requiring a byte after the 3-byte form.
+	if pos3 > from && b[pos3-1] == 0x00 && pos3+2 < len(b) {
+		return pos3 - 1
+	}
 	if pos3+3 >= len(b) {
 		return -1
-	}
-	if pos3 > from && b[pos3-1] == 0x00 {
-		return pos3 - 1
 	}
 	return pos3
 }
