@@ -34,15 +34,24 @@ var ErrPINRequired = errors.New("receiver requires PIN pairing")
 // signature does not match its pinned or expected Ed25519 key.
 var ErrServerIdentityMismatch = errors.New("receiver identity mismatch")
 
+// ErrNoTrustMaterial indicates that pair-verify has no pinned or advertised
+// receiver key to check against (for example a legacy saved record without a
+// stored receiver key). It is not an identity mismatch: the caller should
+// re-pair through the authenticated PIN flow, which stores the receiver key.
+var ErrNoTrustMaterial = errors.New("no trust material for receiver")
+
 // PairKeys holds the long-term and session keys from pairing.
 type PairKeys struct {
 	Ed25519Public       ed25519.PublicKey
 	Ed25519Private      ed25519.PrivateKey
 	ServerIdentifier    string
 	ServerEd25519Public ed25519.PublicKey
-	SharedSecret        []byte
-	WriteKey            []byte
-	ReadKey             []byte
+	// ServerKeyLearned is set when a successful pair-verify supplied the
+	// receiver key (it was not pinned before). The caller may persist it.
+	ServerKeyLearned bool
+	SharedSecret     []byte
+	WriteKey         []byte
+	ReadKey          []byte
 	// MixFairPlayKey records the transformation negotiated by pair-verify.
 	// HAP always mixes its shared secret; raw pair-verify requests the same
 	// transformation with X-Apple-PD, as Apple senders always do.
@@ -795,7 +804,7 @@ func (c *AirPlayClient) hapPairVerify(ctx context.Context) error {
 		} else if c.info != nil && len(c.info.PK) == ed25519.PublicKeySize {
 			expectedServerPub = ed25519.PublicKey(c.info.PK)
 		} else {
-			return fmt.Errorf("pair-verify V2: %w: no pinned or advertised server public key", ErrServerIdentityMismatch)
+			return fmt.Errorf("pair-verify V2: %w: no pinned or advertised server public key", ErrNoTrustMaterial)
 		}
 		if c.PairKeys != nil && c.PairKeys.ServerIdentifier != "" && string(serverID) != c.PairKeys.ServerIdentifier {
 			return fmt.Errorf("pair-verify V2: %w: server identifier %q does not match pinned %q", ErrServerIdentityMismatch, string(serverID), c.PairKeys.ServerIdentifier)
@@ -806,6 +815,14 @@ func (c *AirPlayClient) hapPairVerify(ctx context.Context) error {
 		v2SigInput := bytes.Join([][]byte{serverPublic[:], serverID, clientPublic[:]}, nil)
 		if !ed25519.Verify(expectedServerPub, v2SigInput, serverSig) {
 			return fmt.Errorf("pair-verify V2: %w: invalid server signature", ErrServerIdentityMismatch)
+		}
+		// The receiver proved possession of expectedServerPub. Record it on the
+		// session keys so the caller can pin it (trust-on-migration) when the
+		// saved record had no receiver key.
+		if c.PairKeys != nil && len(c.PairKeys.ServerEd25519Public) == 0 {
+			c.PairKeys.ServerEd25519Public = append(ed25519.PublicKey(nil), expectedServerPub...)
+			c.PairKeys.ServerIdentifier = string(serverID)
+			c.PairKeys.ServerKeyLearned = true
 		}
 	}
 
@@ -1060,7 +1077,7 @@ func (c *AirPlayClient) rawPairVerify(ctx context.Context) error {
 	} else if c.info != nil && len(c.info.PK) >= 32 {
 		serverEd25519Pub = ed25519.PublicKey(c.info.PK[:32])
 	} else {
-		return fmt.Errorf("server Ed25519 public key not available (call GetInfo first)")
+		return fmt.Errorf("raw pair-verify: %w: server Ed25519 public key not available (call GetInfo first)", ErrNoTrustMaterial)
 	}
 	if !ed25519.Verify(serverEd25519Pub, serverSigMsg, serverSig) {
 		return fmt.Errorf("%w: server signature verification failed", ErrServerIdentityMismatch)

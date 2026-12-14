@@ -70,7 +70,7 @@ for f in "${expected[@]}"; do
 done
 for f in overflow-helper eld-encoder; do
 	[ -x "$PKG/bin/64bit/$f" ] || { echo "not executable: $f" >&2; exit 1; }
-	file "$PKG/bin/64bit/$f" | grep -q "statically linked" || { echo "not static: $f" >&2; exit 1; }
+	file -b -- "$PKG/bin/64bit/$f" | grep -qE "statically linked|static-pie linked" || { echo "not static: $f" >&2; exit 1; }
 done
 
 OUT="$PLUGIN/release/obs-overflow-$VERSION-linux-x86_64.tar.gz"

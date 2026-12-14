@@ -186,7 +186,7 @@ build_linux() {
 
 	echo "built $exe"
 	file "$exe"
-	file "$exe" | grep -qE "statically linked|static-pie linked" || { echo "not statically linked: $exe" >&2; exit 1; }
+	file -b -- "$exe" | grep -qE "statically linked|static-pie linked" || { echo "not statically linked: $exe" >&2; exit 1; }
 }
 
 # The .exe must load with nothing but Windows system DLLs next to it.

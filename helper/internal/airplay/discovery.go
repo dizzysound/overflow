@@ -214,18 +214,20 @@ func isUsableMDNSAddress(ip net.IP) bool {
 	return ip != nil &&
 		!ip.IsUnspecified() &&
 		!ip.IsLoopback() &&
-		!ip.IsLinkLocalUnicast() &&
+		!isUnzonedIPv6LinkLocal(ip) &&
 		!ip.IsMulticast()
 }
 
+// isUnzonedIPv6LinkLocal reports whether ip is an IPv6 link-local address.
+// A bare net.IP carries no zone, so such an address cannot be dialed. IPv4
+// link-local (169.254/16) receivers are valid on isolated links and are kept.
+func isUnzonedIPv6LinkLocal(ip net.IP) bool {
+	return ip.To4() == nil && (ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast())
+}
+
 func isUsableReceiverIP(ip net.IP) bool {
-	if ip == nil || ip.IsUnspecified() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() {
+	if ip == nil || ip.IsUnspecified() || ip.IsLoopback() || isUnzonedIPv6LinkLocal(ip) || ip.IsMulticast() {
 		return false
-	}
-	if ip4 := ip.To4(); ip4 != nil {
-		if ip4.IsUnspecified() || ip4.IsLoopback() || ip4.IsLinkLocalUnicast() || ip4.IsMulticast() {
-			return false
-		}
 	}
 	return true
 }
