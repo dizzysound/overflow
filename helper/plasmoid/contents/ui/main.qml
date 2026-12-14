@@ -163,6 +163,9 @@ PlasmoidItem {
         // The credential reaches doubletake-ctl on stdin, so ctl's own argv is clean.
         // Known limit: the short-lived sh -c wrapper still carries it in its argv,
         // because the Plasma executable engine has no stdin channel.
+        // The same command string is also the Plasma executable source name. The
+        // engine can log it (for example when the source is already running), so
+        // the credential can appear in the plasmashell log. Not removable here.
         var cmd = "printf '%s\\n' " + root.shellQuote(stdinValue) + " | " + root.ctlBinary + " " + quotedArgs.join(" ")
         if (!root.pendingCommands) root.pendingCommands = new Object()
         root.pendingCommands[cmd] = action

@@ -773,6 +773,21 @@ func requiredPairingCredentialKind(info *airplay.ReceiverInfo) CredentialKind {
 	}
 }
 
+// forcedFullPairing marks the case where a modern receiver must run an
+// explicit PIN pairing because a saved record has no receiver key to verify.
+const forcedFullPairing CredentialKind = "forced-pin"
+
+// fullPairingKind picks the pairing path. Legacy password and PIN receivers
+// keep their own path. Otherwise a saved record with no trust material forces
+// full pairing instead of transient pairing.
+func fullPairingKind(info *airplay.ReceiverInfo, needFullPairing bool) CredentialKind {
+	kind := requiredPairingCredentialKind(info)
+	if kind == "" && needFullPairing {
+		return forcedFullPairing
+	}
+	return kind
+}
+
 func restoreSavedPairing(client *airplay.AirPlayClient, saved *airplay.SavedCredentials) error {
 	return client.RestorePairingCredentials(saved)
 }
@@ -1150,6 +1165,10 @@ func (d *Daemon) connectAndStream(ctx context.Context, entry *activeStream, targ
 
 	// Pairing
 	paired := false
+	// needFullPairing is set when a saved record cannot be checked (no pinned
+	// key and the receiver advertises none). Only an authenticated full (PIN)
+	// pairing can establish the receiver identity, so transient pairing is skipped.
+	needFullPairing := false
 	if savedCreds != nil && savedCreds.HasPairingCredentials() {
 		verifyErr := restoreSavedPairing(client, savedCreds)
 		if verifyErr == nil {
@@ -1165,6 +1184,7 @@ func (d *Daemon) connectAndStream(ctx context.Context, entry *activeStream, targ
 				// advertises none: nothing to check against. Not a mismatch. Re-pair
 				// through the authenticated flow, which stores the receiver identity.
 				log.Printf("[daemon] saved credentials for %s have no receiver key to pin; re-pairing: %v", info.Name, verifyErr)
+				needFullPairing = true
 			} else {
 				log.Printf("[daemon] pair-verify with saved creds failed: %v", verifyErr)
 			}
@@ -1208,11 +1228,42 @@ func (d *Daemon) connectAndStream(ctx context.Context, entry *activeStream, targ
 			return nil
 		}
 
+		// Forced full pairing on a modern receiver: the PIN is a separate secret
+		// from the playback password. Never reuse one for the other, and keep
+		// the password (if any) for the Digest guard below.
+		pairWithSeparatePIN := func() error {
+			pin := ""
+			if !info.RequiresPassword() {
+				pin = credential // supplied up front; it can only be the PIN
+			}
+			if pin == "" {
+				value, err := waitForCredential(CredentialKindPIN)
+				if err != nil {
+					return fmt.Errorf("wait for %s: %w", CredentialKindPIN, err)
+				}
+				pin = value
+			}
+			password := credential
+			if err := pairWithCredentialValue(pin); err != nil {
+				return fmt.Errorf("%s pairing: %w", CredentialKindPIN, err)
+			}
+			credential = password
+			if info.RequiresPassword() {
+				client.SetPassword(password)
+			}
+			return nil
+		}
+
 		// Resolve the password/PIN status bits against the pairing generation.
 		// Legacy password receivers consume the password in SRP. Modern receivers
 		// keep it solely for Digest and still perform transient HAP pairing, even
 		// when the receiver also publishes the on-screen PIN bit.
-		switch requiredPairingCredentialKind(info) {
+		switch fullPairingKind(info, needFullPairing) {
+		case forcedFullPairing:
+			if err := pairWithSeparatePIN(); err != nil {
+				removeStream(err.Error())
+				return
+			}
 		case CredentialKindPassword:
 			if err := pairWithCredential(CredentialKindPassword); err != nil {
 				removeStream(err.Error())
