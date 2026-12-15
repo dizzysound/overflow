@@ -1078,7 +1078,7 @@ func (d *Daemon) connectAndStream(ctx context.Context, entry *activeStream, targ
 	savedCreds := d.credStore.Lookup(deviceID)
 	// Only raw records pin the /info key. A HAP record pins the pair-setup M6
 	// key, which differs from /info pk on some receivers (AppleTV5,3).
-	if savedCreds != nil && savedCreds.PairingProtocol == airplay.PairingProtocolRaw &&
+	if savedCreds != nil && savedCreds.PairingProtocol != airplay.PairingProtocolHAP &&
 		len(savedCreds.ServerEd25519Public) == ed25519.PublicKeySize &&
 		len(info.PK) == ed25519.PublicKeySize && !bytes.Equal(info.PK, savedCreds.ServerEd25519Public) {
 		removeStream(fmt.Sprintf("%v: /info public key does not match paired identity for %s",
@@ -2160,7 +2160,7 @@ func (d *Daemon) hasConflictingPK(known map[string]airplay.AirPlayDevice, dev ai
 		return false
 	}
 	if d.credStore != nil {
-		if saved := d.credStore.LookupFold(dev.DeviceID); saved != nil && saved.PairingProtocol == airplay.PairingProtocolRaw && len(saved.ServerEd25519Public) == ed25519.PublicKeySize {
+		if saved := d.credStore.LookupFold(dev.DeviceID); saved != nil && saved.PairingProtocol != airplay.PairingProtocolHAP && len(saved.ServerEd25519Public) == ed25519.PublicKeySize {
 			pkBytes, err := hex.DecodeString(strings.TrimSpace(dev.PK))
 			if err == nil && len(pkBytes) == ed25519.PublicKeySize && !bytes.Equal(pkBytes, saved.ServerEd25519Public) {
 				return true
