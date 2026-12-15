@@ -809,11 +809,19 @@ func (c *AirPlayClient) hapPairVerify(ctx context.Context) error {
 		if c.PairKeys != nil && c.PairKeys.ServerIdentifier != "" && string(serverID) != c.PairKeys.ServerIdentifier {
 			return fmt.Errorf("pair-verify V2: %w: server identifier %q does not match pinned %q", ErrServerIdentityMismatch, string(serverID), c.PairKeys.ServerIdentifier)
 		}
-		if c.PairKeys != nil && len(c.PairKeys.ServerEd25519Public) == ed25519.PublicKeySize && c.info != nil && len(c.info.PK) == ed25519.PublicKeySize && !bytes.Equal(c.info.PK, c.PairKeys.ServerEd25519Public) {
-			return fmt.Errorf("pair-verify V2: %w: advertised /info public key does not match pinned identity", ErrServerIdentityMismatch)
-		}
+		// The /info "pk" is not compared with a pinned key here. On HAP receivers
+		// (AppleTV5,3 seen live) it is a different key from the accessory
+		// long-term key delivered in pair-setup M6, so a comparison rejects every
+		// genuine receiver. The pinned M6 key plus the V2 signature is the check.
+		pinned := c.PairKeys != nil && len(c.PairKeys.ServerEd25519Public) == ed25519.PublicKeySize
 		v2SigInput := bytes.Join([][]byte{serverPublic[:], serverID, clientPublic[:]}, nil)
 		if !ed25519.Verify(expectedServerPub, v2SigInput, serverSig) {
+			if !pinned {
+				// Only the unauthenticated /info pk was available, and it is not
+				// the key this receiver signs with. Nothing is pinned, so this
+				// is not a proven mismatch: ask the caller to re-pair (PIN).
+				return fmt.Errorf("pair-verify V2: %w: advertised /info public key is not the receiver signing key", ErrNoTrustMaterial)
+			}
 			return fmt.Errorf("pair-verify V2: %w: invalid server signature", ErrServerIdentityMismatch)
 		}
 		// The receiver proved possession of expectedServerPub. Record it on the

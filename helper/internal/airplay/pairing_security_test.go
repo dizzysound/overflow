@@ -226,8 +226,16 @@ func TestHAPPairVerifyRejectsMITMAndInvalidV2Proof(t *testing.T) {
 		mode     string
 		wantMITM bool
 		noTrust  bool
+		// advertisedPK sets /info pk to a key that is not the receiver signing key
+		// (AppleTV5,3 advertises one that differs from its pair-setup key).
+		advertisedPK   bool
+		unpinned       bool
+		wantNoTrust    bool
+		wantNoMismatch bool
 	}{
 		{name: "no pinned or advertised key is not a mismatch", mode: "ok", noTrust: true},
+		{name: "pinned key wins over a different /info pk", mode: "ok", advertisedPK: true, wantNoMismatch: true},
+		{name: "unpinned record with wrong /info pk asks for re-pair", mode: "ok", advertisedPK: true, unpinned: true, wantNoTrust: true},
 		{name: "empty encrypted V2 data", mode: "empty_enc"},
 		{name: "tampered V2 signature", mode: "bad_sig", wantMITM: true},
 		{name: "wrong server Ed25519 key (MITM)", mode: "wrong_key", wantMITM: true},
@@ -254,9 +262,13 @@ func TestHAPPairVerifyRejectsMITMAndInvalidV2Proof(t *testing.T) {
 				},
 			}
 
-			if tc.noTrust {
+			if tc.noTrust || tc.unpinned {
 				client.PairKeys.ServerEd25519Public = nil
 				client.PairKeys.ServerIdentifier = ""
+			}
+			if tc.advertisedPK {
+				other := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x77}, ed25519.SeedSize)).Public().(ed25519.PublicKey)
+				client.info = &ReceiverInfo{PK: plistData(other)}
 			}
 
 			serverDone := make(chan error, 1)
@@ -322,6 +334,12 @@ func TestHAPPairVerifyRejectsMITMAndInvalidV2Proof(t *testing.T) {
 			}
 			if tc.wantMITM && !errors.Is(err, ErrServerIdentityMismatch) {
 				t.Fatalf("error = %v, want ErrServerIdentityMismatch", err)
+			}
+			if tc.wantNoMismatch && (errors.Is(err, ErrServerIdentityMismatch) || errors.Is(err, ErrNoTrustMaterial)) {
+				t.Fatalf("error = %v, pinned key must pass V2 despite a different /info pk", err)
+			}
+			if tc.wantNoTrust && (!errors.Is(err, ErrNoTrustMaterial) || errors.Is(err, ErrServerIdentityMismatch)) {
+				t.Fatalf("error = %v, want ErrNoTrustMaterial and not ErrServerIdentityMismatch", err)
 			}
 			if tc.noTrust {
 				if !errors.Is(err, ErrNoTrustMaterial) || errors.Is(err, ErrServerIdentityMismatch) {
