@@ -5,6 +5,35 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-16
+
+Upgrade note: a receiver paired with an earlier version may ask for its PIN again once after the
+upgrade. Have someone at the receiver to enter it.
+
+### Security
+
+- Pairing now checks and saves the receiver's identity key, and rejects a receiver whose advertised
+  key conflicts with a saved one. A saved pairing with no key forces a full PIN pairing instead of
+  trusting the receiver silently.
+- Stricter checks on pairing messages (SRP proof, zero values, empty error fields), discovery
+  results (loopback, link-local, multicast addresses and invalid ports are ignored), RTSP
+  responses and receiver-supplied ports. Timing replies are accepted only from the receiver.
+- `credentials.json` and `settings.json` (macOS, Linux) are written atomically with owner-only
+  permissions. Fallback sockets and lock files on macOS and Linux live in a private per-user
+  directory. Saved macOS Keychain passwords stay on this device.
+- Receiver names and statuses in the dock are shown as plain text. Session keys are no longer
+  written to debug output, and the diagnostic report redacts more secrets.
+- The KDE Plasma widget passes the PIN or password to `doubletake-ctl` on stdin. It can still
+  appear briefly in the widget's own shell command and in the Plasma log.
+- `eld-encoder` is built with compiler hardening flags. The plugin turns AAC-ELD off with the
+  helper's new `-no-eld-encoder` option instead of a placeholder encoder path.
+
+### Changed
+
+- Less CPU and memory per frame in the audio, video and bridge paths (ALAC packing, encryption,
+  Annex-B parsing, broadcast fan-out, bridge reads). The audio and video sent to the receiver are
+  unchanged.
+
 ## [0.2.1] - 2026-10-08
 
 ### Fixed
