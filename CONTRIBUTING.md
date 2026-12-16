@@ -39,6 +39,25 @@ Mac, `plugin/tools/build-windows-local.sh` cross-builds the Windows package with
 `helper/cmd/airplay-feed` drives the helper with a built-in test clip and tone, which is the
 quickest way to test against a receiver without OBS.
 
+### Signed macOS release
+
+CI builds the macOS package ad hoc signed. A release that opens without the Gatekeeper warning is
+built on a Mac with `plugin/tools/package-macos.sh` and these environment variables:
+
+```bash
+CODESIGN_IDENT="Developer ID Application: Name (TEAMID)" \
+INSTALLER_IDENT="Developer ID Installer: Name (TEAMID)" \
+NOTARY_PROFILE="your-notary-profile" \
+plugin/tools/package-macos.sh
+```
+
+`CODESIGN_IDENT` signs the plugin and its helper programs with the hardened runtime and a secure
+timestamp. `INSTALLER_IDENT` signs the `.pkg`. `NOTARY_PROFILE` notarizes and staples the plugin
+and the `.pkg`, then verifies the plugin signature and staple and runs `spctl` on the `.pkg`. Create the profile once with
+`xcrun notarytool store-credentials`. Without `INSTALLER_IDENT` the `.pkg` stays unsigned and
+unnotarized. Signing needs the login keychain unlocked, so run it in a Terminal on the Mac, not
+over ssh. Keep the certificates and the notary credentials out of the repository and CI.
+
 ## Pull requests
 
 - Keep each pull request to one change, with tests for logic in `plugin/core/` or `helper/`.
