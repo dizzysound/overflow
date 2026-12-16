@@ -161,8 +161,9 @@ int main(int argc, char **argv) {
 	}
 
 	if (print_asc) {
-		UINT i;
-		for (i = 0; i < info.confSize; i++) printf("%02x", info.confBuf[i]);
+		UINT i, n = info.confSize;
+		if (n > sizeof(info.confBuf)) n = (UINT)sizeof(info.confBuf);
+		for (i = 0; i < n; i++) printf("%02x", info.confBuf[i]);
 		printf("\n");
 		aacEncClose(&enc);
 		return 0;

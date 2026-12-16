@@ -321,9 +321,17 @@ func readLoop(ctx context.Context, cfg Config, in io.Reader, video *airplay.Exte
 // selected or commanded by its uppercase ID.
 func snapshotFrom(s daemon.Snapshot, extra []Device) Snapshot {
 	byID := make(map[string]Device)
+	pkByID := make(map[string]string)
 	for _, d := range s.Devices {
 		id := strings.ToUpper(d.DeviceID)
+		if _, exists := byID[id]; exists && pkByID[id] != "" && d.PK != "" && !strings.EqualFold(pkByID[id], d.PK) {
+			log.Printf("[bridge] ignoring conflicting device advertisement for %s from %s", id, d.IP)
+			continue
+		}
 		byID[id] = Device{DeviceID: id, Name: d.Name, Model: d.Model, IP: d.IP, Port: d.Port}
+		if d.PK != "" {
+			pkByID[id] = d.PK
+		}
 	}
 	for _, d := range extra {
 		d.DeviceID = strings.ToUpper(d.DeviceID)

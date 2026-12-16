@@ -2,6 +2,8 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -160,5 +162,55 @@ func TestValidatePortRange(t *testing.T) {
 				t.Fatalf("validatePortRange(%d, %d) error = %v, want substring %q", test.portMin, test.portMax, err, test.wantErrSub)
 			}
 		})
+	}
+}
+
+func TestDefaultSocketPathUsesPrivatePerUIDDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX UID directory test")
+	}
+	t.Setenv("XDG_RUNTIME_DIR", "")
+	got := DefaultSocketPath()
+	want := filepath.Join("/tmp", fmt.Sprintf("doubletake-%d", os.Getuid()), "doubletake.sock")
+	if got != want {
+		t.Fatalf("DefaultSocketPath() = %q, want %q", got, want)
+	}
+}
+
+func TestAcquireInstanceLockRejectsSymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX O_NOFOLLOW test")
+	}
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target")
+	if err := os.WriteFile(target, []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	socketPath := filepath.Join(dir, "doubletake.sock")
+	if err := os.Symlink(target, socketPath+".lock"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := acquireInstanceLock(socketPath); err == nil {
+		t.Fatal("acquireInstanceLock accepted a symlink lock file")
+	}
+}
+
+func TestHandleConnRejectsOversizedRequest(t *testing.T) {
+	client, server := net.Pipe()
+	defer client.Close()
+	d := &Daemon{}
+	go d.handleConn(server)
+
+	oversized := `{"cmd":"status","target":"` + strings.Repeat("a", maxControlRequestBytes+1024) + `"}`
+	go func() {
+		_, _ = client.Write([]byte(oversized))
+	}()
+
+	var resp Response
+	if err := json.NewDecoder(client).Decode(&resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if resp.OK || !strings.Contains(resp.Error, "invalid request") {
+		t.Fatalf("response = %+v, want invalid request error", resp)
 	}
 }

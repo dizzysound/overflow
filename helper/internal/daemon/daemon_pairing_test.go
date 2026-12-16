@@ -544,3 +544,31 @@ func TestCredentialForDifferentTargetPreservesAsyncError(t *testing.T) {
 		t.Fatalf("other target cleared asynchronous error: got %q, want %q", status.Error, wantError)
 	}
 }
+
+func TestFullPairingKindForcesPINOnlyWhenTrustMaterialIsMissing(t *testing.T) {
+	const (
+		passwordFlag  = uint64(1 << 7)
+		pinFlag       = uint64(1 << 9)
+		modernFeature = airplay.FeatureSystemPairing | airplay.FeatureTransientPairing | uint64(1<<38) | uint64(1<<46)
+		legacyFeature = modernFeature | uint64(1<<51)
+	)
+	for _, test := range []struct {
+		name string
+		info *airplay.ReceiverInfo
+		need bool
+		want CredentialKind
+	}{
+		{name: "modern password, trust present: transient", info: &airplay.ReceiverInfo{Features: modernFeature, StatusFlags: passwordFlag}},
+		{name: "modern password, no trust: forced PIN", info: &airplay.ReceiverInfo{Features: modernFeature, StatusFlags: passwordFlag}, need: true, want: forcedFullPairing},
+		{name: "modern password+PIN, no trust: forced PIN", info: &airplay.ReceiverInfo{Features: modernFeature, StatusFlags: passwordFlag | pinFlag}, need: true, want: forcedFullPairing},
+		{name: "modern open, no trust: forced PIN", info: &airplay.ReceiverInfo{Features: modernFeature}, need: true, want: forcedFullPairing},
+		{name: "modern PIN, no trust: PIN path", info: &airplay.ReceiverInfo{Features: modernFeature, StatusFlags: pinFlag}, need: true, want: CredentialKindPIN},
+		{name: "legacy password, no trust: password path", info: &airplay.ReceiverInfo{Features: legacyFeature, StatusFlags: passwordFlag}, need: true, want: CredentialKindPassword},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := fullPairingKind(test.info, test.need); got != test.want {
+				t.Fatalf("fullPairingKind() = %q, want %q", got, test.want)
+			}
+		})
+	}
+}

@@ -1,19 +1,36 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
+	"strings"
 
 	"doubletake/internal/daemon"
 	"doubletake/internal/daemon/daemonclient"
 )
 
+func readCredentialStdin() (string, error) {
+	r := bufio.NewReader(io.LimitReader(os.Stdin, 4096))
+	line, err := r.ReadString('\n')
+	if err != nil && err != io.EOF {
+		return "", fmt.Errorf("read credential from stdin: %w", err)
+	}
+	line = strings.TrimRight(line, "\r\n")
+	if line == "" {
+		return "", fmt.Errorf("empty credential on stdin")
+	}
+	return line, nil
+}
+
 func main() {
 	fs := flag.NewFlagSet(os.Args[0], flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	socketPath := fs.String("socket", daemon.DefaultSocketPath(), "daemon socket path")
+	credentialStdin := fs.Bool("credential-stdin", false, "read pairing credential from stdin instead of argv")
 	fs.Usage = usage
 
 	if err := fs.Parse(os.Args[1:]); err != nil {
@@ -45,16 +62,32 @@ func main() {
 		if len(args) >= 2 {
 			target = args[1]
 		}
-		if len(args) >= 3 {
+		if *credentialStdin {
+			pin, err = readCredentialStdin()
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "error: %v\n", err)
+				os.Exit(1)
+			}
+		} else if len(args) >= 3 {
 			pin = args[2]
 		}
 		resp, err = client.Connect(target, 0, pin)
 	case "pin":
-		if len(args) < 2 {
-			fmt.Fprintf(os.Stderr, "Usage: doubletake-ctl pin <PIN-or-password>\n")
-			os.Exit(1)
+		pin := ""
+		if *credentialStdin {
+			pin, err = readCredentialStdin()
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "error: %v\n", err)
+				os.Exit(1)
+			}
+		} else {
+			if len(args) < 2 {
+				fmt.Fprintf(os.Stderr, "Usage: doubletake-ctl pin <PIN-or-password>\n")
+				os.Exit(1)
+			}
+			pin = args[1]
 		}
-		resp, err = client.Connect("", 0, args[1])
+		resp, err = client.Connect("", 0, pin)
 	case "disconnect":
 		if len(args) >= 2 {
 			resp, err = client.DisconnectTarget(args[1])
@@ -94,5 +127,5 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintf(os.Stderr, "Usage: doubletake-ctl [-socket path] <command> [args]\n\nCommands:\n  status                              Show daemon state and all active streams\n  discover                            Discover AirPlay devices on the network\n  devices                             List cached discovered devices\n  connect [target] [PIN-or-password]  Start mirroring (to target IP, or first free device)\n  pin <PIN-or-password>               Submit pairing credentials for a waiting device\n  disconnect [target]                 Stop mirroring (all streams, or only the given IP)\n  mute [target]                       Mute mirrored audio (all streams, or only the given IP)\n  unmute [target]                     Unmute mirrored audio (all streams, or only the given IP)\n\nFlags:\n  -socket path                        Override daemon socket path (default: %s)\n", daemon.DefaultSocketPath())
+	fmt.Fprintf(os.Stderr, "Usage: doubletake-ctl [-socket path] [-credential-stdin] <command> [args]\n\nCommands:\n  status                              Show daemon state and all active streams\n  discover                            Discover AirPlay devices on the network\n  devices                             List cached discovered devices\n  connect [target] [PIN-or-password]  Start mirroring (to target IP, or first free device)\n  pin <PIN-or-password>               Submit pairing credentials for a waiting device\n  disconnect [target]                 Stop mirroring (all streams, or only the given IP)\n  mute [target]                       Mute mirrored audio (all streams, or only the given IP)\n  unmute [target]                     Unmute mirrored audio (all streams, or only the given IP)\n\nFlags:\n  -socket path                        Override daemon socket path (default: %s)\n  -credential-stdin                   Read pairing PIN/password from stdin instead of argv\n", daemon.DefaultSocketPath())
 }

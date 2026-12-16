@@ -13,6 +13,7 @@ import (
 	"io"
 	"log"
 	"net"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -712,6 +713,14 @@ func parseTXTWire(data []byte) map[string]string {
 	return parseTXT(records)
 }
 
+// PairWithPIN always runs full PIN pair-setup and pair-verify with the given
+// on-screen PIN. Unlike Pair, it never treats the value as the HTTP Digest
+// password, so a configured playback password is left untouched. Forced
+// recovery uses it to obtain and pin a receiver identity.
+func (c *AirPlayClient) PairWithPIN(ctx context.Context, pin string) error {
+	return c.pairWithPIN(ctx, pin)
+}
+
 func (c *AirPlayClient) Pair(ctx context.Context, pin string) error {
 	if pin != "" {
 		c.SetPassword(pin)
@@ -819,7 +828,37 @@ func (c *AirPlayClient) httpRequestWithHeadersTimeout(method, path, contentType 
 	return respBody, respHeaders, err
 }
 
+func containsHeaderCTL(s string) bool {
+	return strings.ContainsAny(s, "\r\n\x00")
+}
+
+func validateOutgoingRequest(method, target, contentType string, extraHeaders ...map[string]string) error {
+	if method == "" || containsHeaderCTL(method) || strings.ContainsAny(method, " \t") {
+		return fmt.Errorf("invalid RTSP method %q", method)
+	}
+	if target == "" || containsHeaderCTL(target) || strings.ContainsAny(target, " \t") {
+		return fmt.Errorf("invalid RTSP target %q", target)
+	}
+	if containsHeaderCTL(contentType) {
+		return fmt.Errorf("invalid RTSP Content-Type header")
+	}
+	for _, hdrs := range extraHeaders {
+		for k, v := range hdrs {
+			if k == "" || containsHeaderCTL(k) || strings.ContainsAny(k, ": \t") {
+				return fmt.Errorf("invalid RTSP header name %q", k)
+			}
+			if containsHeaderCTL(v) {
+				return fmt.Errorf("invalid RTSP header value for %q", k)
+			}
+		}
+	}
+	return nil
+}
+
 func (c *AirPlayClient) httpRequestOnce(method, path, contentType string, body []byte, timeout time.Duration, extraHeaders ...map[string]string) ([]byte, map[string]string, error) {
+	if err := validateOutgoingRequest(method, path, contentType, extraHeaders...); err != nil {
+		return nil, nil, err
+	}
 	seq := c.cseq.Add(1)
 
 	var buf bytes.Buffer
@@ -858,6 +897,9 @@ func (c *AirPlayClient) httpRequestOnce(method, path, contentType string, body [
 // rawRequest sends a bare RTSP/1.0 request without X-Apple-Session-ID or HAP
 // encryption. Used for the raw binary pair-verify protocol.
 func (c *AirPlayClient) rawRequest(method, path, contentType string, body []byte, extraHeaders ...map[string]string) ([]byte, error) {
+	if err := validateOutgoingRequest(method, path, contentType, extraHeaders...); err != nil {
+		return nil, err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -915,6 +957,9 @@ func (c *AirPlayClient) rtspRequest(method, uri, contentType string, body []byte
 }
 
 func (c *AirPlayClient) rtspRequestOnce(method, uri, contentType string, body []byte, extraHeaders map[string]string) ([]byte, map[string]string, error) {
+	if err := validateOutgoingRequest(method, uri, contentType, extraHeaders); err != nil {
+		return nil, nil, err
+	}
 	seq := c.cseq.Add(1)
 
 	var buf bytes.Buffer
@@ -998,7 +1043,10 @@ func (c *AirPlayClient) readPlaintextHTTPResponse() ([]byte, map[string]string, 
 
 	header := headerBuf.String()
 	dbg("[READ] plaintext response header:\n%s", header)
-	statusCode, contentLength, headers := parseHTTPHeader(header)
+	statusCode, contentLength, headers, err := parseHTTPHeader(header)
+	if err != nil {
+		return nil, headers, err
+	}
 	dbg("[READ] status=%d content-length=%d", statusCode, contentLength)
 	if err := validateContentLength(contentLength); err != nil {
 		return nil, headers, err
@@ -1069,7 +1117,10 @@ func (c *AirPlayClient) readEncryptedHTTPResponse() ([]byte, map[string]string, 
 	remaining := decrypted[headerEnd+4:]
 
 	dbg("[ENC-READ] decrypted response header:\n%s", header)
-	statusCode, contentLength, headers := parseHTTPHeader(header)
+	statusCode, contentLength, headers, err := parseHTTPHeader(header)
+	if err != nil {
+		return nil, headers, err
+	}
 	dbg("[ENC-READ] status=%d content-length=%d remaining=%d", statusCode, contentLength, len(remaining))
 	if err := validateContentLength(contentLength); err != nil {
 		return nil, headers, err
@@ -1111,13 +1162,14 @@ func (c *AirPlayClient) readEncryptedHTTPResponse() ([]byte, map[string]string, 
 	return remaining[:contentLength], headers, nil
 }
 
-func parseHTTPHeader(header string) (statusCode, contentLength int, headers map[string]string) {
+func parseHTTPHeader(header string) (statusCode, contentLength int, headers map[string]string, err error) {
 	headers = make(map[string]string)
 	fmt.Sscanf(header, "HTTP/1.1 %d", &statusCode)
 	if statusCode == 0 {
 		fmt.Sscanf(header, "RTSP/1.0 %d", &statusCode)
 	}
 
+	seenContentLength := false
 	for _, line := range strings.Split(header, "\r\n") {
 		key, value, ok := strings.Cut(line, ":")
 		if !ok {
@@ -1130,10 +1182,18 @@ func parseHTTPHeader(header string) (statusCode, contentLength int, headers map[
 		}
 		headers[key] = value
 		if key == "content-length" {
-			fmt.Sscanf(value, "%d", &contentLength)
+			if seenContentLength {
+				return 0, 0, headers, fmt.Errorf("duplicate Content-Length header")
+			}
+			seenContentLength = true
+			n, convErr := strconv.Atoi(value)
+			if convErr != nil {
+				return 0, 0, headers, fmt.Errorf("invalid Content-Length %q: %w", value, convErr)
+			}
+			contentLength = n
 		}
 	}
-	return
+	return statusCode, contentLength, headers, nil
 }
 
 func (c *AirPlayClient) encrypt(data []byte) []byte {

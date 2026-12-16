@@ -196,3 +196,22 @@ func TestGenerateAudioChaChaKeyShortRead(t *testing.T) {
 		t.Fatal("expected short reader to fail")
 	}
 }
+
+func TestPlistStreamPortsRejectsOutOfRangePorts(t *testing.T) {
+	stream := map[string]interface{}{
+		"dataPort":    int64(-1),
+		"controlPort": uint64(70000),
+		"streamConnections": map[string]interface{}{
+			"streamConnectionTypeRTP": map[string]interface{}{
+				"streamConnectionKeyPort": uint64(0),
+			},
+			"streamConnectionTypeRTCP": map[string]interface{}{
+				"streamConnectionKeyPort": uint64(65536),
+			},
+		},
+	}
+	dataPort, controlPort := plistStreamPorts(stream)
+	if dataPort != 0 || controlPort != 0 {
+		t.Fatalf("out-of-range ports accepted: data=%d control=%d", dataPort, controlPort)
+	}
+}

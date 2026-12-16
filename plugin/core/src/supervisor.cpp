@@ -37,7 +37,9 @@ std::vector<std::string> helper_args(const HelperLaunch &launch)
 		args.push_back("-target-latency-ms");
 		args.push_back(std::to_string(launch.target_latency_ms));
 	}
-	if (!launch.eld_encoder_path.empty()) {
+	if (launch.disable_eld_encoder) {
+		args.push_back("-no-eld-encoder");
+	} else if (!launch.eld_encoder_path.empty()) {
 		args.push_back("-eld-encoder");
 		args.push_back(launch.eld_encoder_path);
 	}

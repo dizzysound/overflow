@@ -55,8 +55,16 @@ import "C"
 
 import (
 	"fmt"
+	"sync/atomic"
 	"unsafe"
 )
+
+var eldEncoderDisabled atomic.Bool
+
+// SetELDEncoderDisabled explicitly disables AAC-ELD encoding.
+func SetELDEncoderDisabled(disabled bool) {
+	eldEncoderDisabled.Store(disabled)
+}
 
 type eldEncoder struct {
 	enc      C.HANDLE_AACENCODER
@@ -64,6 +72,9 @@ type eldEncoder struct {
 }
 
 func newELDEncoder() (*eldEncoder, error) {
+	if eldEncoderDisabled.Load() {
+		return nil, fmt.Errorf("%w: disabled by -no-eld-encoder", ErrAACELDUnavailable)
+	}
 	var enc C.HANDLE_AACENCODER
 	if result := C.doubletake_eld_open(&enc); result != C.AACENC_OK {
 		if enc != nil {

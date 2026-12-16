@@ -27,6 +27,16 @@ type digestChallenge struct {
 // Apple TV sends neither qop nor algorithm, so this is the RFC 2069 flavour of
 // digest rather than the RFC 2617 qop="auth" variant: no cnonce, no nc, and
 // the response is a plain MD5(HA1:nonce:HA2).
+func isValidDigestParam(s string) bool {
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if b < 0x20 || b == 0x7f || b == '"' || b == '\\' {
+			return false
+		}
+	}
+	return true
+}
+
 func parseDigestChallenge(value string) (*digestChallenge, bool) {
 	const scheme = "Digest"
 	v := strings.TrimSpace(value)
@@ -37,7 +47,7 @@ func parseDigestChallenge(value string) (*digestChallenge, bool) {
 	params := parseAuthParams(v[len(scheme):])
 	realm, hasRealm := params["realm"]
 	nonce, hasNonce := params["nonce"]
-	if !hasRealm || !hasNonce {
+	if !hasRealm || !hasNonce || !isValidDigestParam(realm) || !isValidDigestParam(nonce) {
 		return nil, false
 	}
 	return &digestChallenge{Realm: realm, Nonce: nonce}, true

@@ -30,6 +30,7 @@ const (
 	dnsQueryRequestVersion1 = 1 // DNS_QUERY_REQUEST_VERSION1
 	dnsFreeRecordList       = 1 // DNS_FREE_TYPE DnsFreeRecordList
 	airplayBrowseName       = "_airplay._tcp.local"
+	maxNativeScanInstances  = 128
 )
 
 var (
@@ -268,7 +269,7 @@ func discoverNative(ctx context.Context) ([]AirPlayDevice, error) {
 			return devices, nil
 		case fqdn := <-scan.names:
 			key := strings.ToLower(fqdn)
-			if seen[key] {
+			if seen[key] || len(seen) >= maxNativeScanInstances || len(inflight) >= maxNativeScanInstances {
 				continue
 			}
 			seen[key] = true

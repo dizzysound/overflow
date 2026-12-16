@@ -262,7 +262,26 @@ func servePINPairSetup(conn net.Conn, pin string) (pinSetupServerObservation, er
 		return observation, fmt.Errorf("M5 controller signature is invalid")
 	}
 
-	m6 := tlv8EncodeOrdered([]tlv8Item{{Tag: tlvState, Value: []byte{0x06}}})
+	serverSeed := bytes.Repeat([]byte{0x51}, ed25519.SeedSize)
+	serverPriv := ed25519.NewKeyFromSeed(serverSeed)
+	serverPub := serverPriv.Public().(ed25519.PublicKey)
+	serverID := []byte("test-receiver-id")
+	accessorySignKey := pinSetupTestHKDF(sharedKey, []byte("Pair-Setup-Accessory-Sign-Salt"), []byte("Pair-Setup-Accessory-Sign-Info"), 32)
+	accessorySigned := bytes.Join([][]byte{accessorySignKey, serverID, serverPub}, nil)
+	accessorySig := ed25519.Sign(serverPriv, accessorySigned)
+	m6Sub := tlv8EncodeOrdered([]tlv8Item{
+		{Tag: tlvIdentifier, Value: serverID},
+		{Tag: tlvPublicKey, Value: serverPub},
+		{Tag: tlvSignature, Value: accessorySig},
+	})
+	m6Nonce := make([]byte, aead.NonceSize())
+	copy(m6Nonce[4:], "PS-Msg06")
+	m6Encrypted := aead.Seal(nil, m6Nonce, m6Sub, nil)
+
+	m6 := tlv8EncodeOrdered([]tlv8Item{
+		{Tag: tlvState, Value: []byte{0x06}},
+		{Tag: tlvEncryptedData, Value: m6Encrypted},
+	})
 	if err := writeRTSPTestResponse(conn, 200, nil, m6); err != nil {
 		return observation, fmt.Errorf("write M6: %w", err)
 	}

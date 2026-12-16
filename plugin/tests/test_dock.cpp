@@ -169,7 +169,8 @@ TEST_CASE("dock groups displays under location headings, ungrouped last")
 	CHECK(meeting->child(0)->checkState(0) == Qt::Checked);
 	CHECK(meeting->child(0)->text(1) == QStringLiteral("live"));
 	CHECK(meeting->child(0)->text(2) == QStringLiteral("no audio"));
-	CHECK(meeting->child(0)->toolTip(2) == QStringLiteral("receiver only accepts AAC-ELD audio"));
+	CHECK(meeting->child(0)->toolTip(2) ==
+	      QStringLiteral("<span style=\"white-space:pre\">receiver only accepts AAC-ELD audio</span>"));
 	CHECK(meeting->child(1)->text(1) == QStringLiteral("available"));
 	QTreeWidgetItem *lobby = tree->topLevelItem(1);
 	CHECK(lobby->text(0) == QStringLiteral("Lobby"));
@@ -746,4 +747,38 @@ TEST_CASE("every display row has a settings gear that opens its settings; headin
 	QApplication::processEvents(QEventLoop::AllEvents);
 	QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 	CHECK(dock.findChildren<QToolButton *>(QStringLiteral("rowSettings")).size() == 3);
+}
+
+TEST_CASE("labels use plain text and tooltips escape HTML payloads")
+{
+	CredentialDialog dialog(QStringLiteral("<b>Fake TV</b><img src=x>"), QStringLiteral("pin"), false, false);
+	auto *prompt = dialog.findChild<QLabel *>(QStringLiteral("prompt"));
+	REQUIRE(prompt != nullptr);
+	CHECK(prompt->textFormat() == Qt::PlainText);
+
+	FakeBackend b;
+	airplay::DisplayRow r;
+	r.device_id = "11:22:33:44:55:66";
+	r.display_name = "<a href=x>Evil TV</a>";
+	r.model = "<script>alert(1)</script>";
+	r.ip = "192.168.1.5";
+	r.status_tooltip = "<b>failed</b>";
+	r.audio_off = true;
+	r.audio_reason = "<i>muted</i>";
+	b.groups_.push_back(airplay::DisplayGroup{"<b>Room</b>", airplay::GroupCheck::None, {r}});
+
+	AirPlayDock dock(&b);
+	CHECK(dock.status_label()->textFormat() == Qt::PlainText);
+	QTreeWidgetItem *heading = dock.tree()->topLevelItem(0);
+	REQUIRE(heading != nullptr);
+	CHECK(heading->toolTip(0).contains(QStringLiteral("&lt;b&gt;Room&lt;/b&gt;")));
+	CHECK_FALSE(heading->toolTip(0).contains(QStringLiteral("<b>Room</b>")));
+
+	QTreeWidgetItem *item = heading->child(0);
+	REQUIRE(item != nullptr);
+	CHECK(item->toolTip(0).contains(QStringLiteral("&lt;a href=x&gt;Evil TV&lt;/a&gt;")));
+	CHECK(item->toolTip(0).contains(QStringLiteral("&lt;script&gt;alert(1)&lt;/script&gt;")));
+	CHECK_FALSE(item->toolTip(0).contains(QStringLiteral("<script>")));
+	CHECK(item->toolTip(1).contains(QStringLiteral("&lt;b&gt;failed&lt;/b&gt;")));
+	CHECK(item->toolTip(2).contains(QStringLiteral("&lt;i&gt;muted&lt;/i&gt;")));
 }

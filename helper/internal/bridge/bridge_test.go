@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"doubletake/internal/daemon"
 )
 
 func startBridge(t *testing.T) (*MessageWriter, *bufio.Scanner, <-chan error, io.Closer) {
@@ -121,6 +123,21 @@ func TestBridgeIgnoresCredentialForUnknownDevice(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("Run did not exit after shutdown following ignored credential")
+	}
+}
+
+func TestSnapshotFromRejectsConflictingPKForDeviceID(t *testing.T) {
+	snap := snapshotFrom(daemon.Snapshot{
+		Devices: []daemon.DeviceInfo{
+			{DeviceID: "aa:bb:cc:dd:ee:ff", Name: "Legit TV", IP: "10.0.0.10", Port: 7000, PK: "1111111111111111111111111111111111111111111111111111111111111111"},
+			{DeviceID: "AA:BB:CC:DD:EE:FF", Name: "Spoof TV", IP: "10.0.0.99", Port: 7000, PK: "2222222222222222222222222222222222222222222222222222222222222222"},
+		},
+	}, nil)
+	if len(snap.Devices) != 1 {
+		t.Fatalf("devices = %d, want 1", len(snap.Devices))
+	}
+	if snap.Devices[0].IP != "10.0.0.10" || snap.Devices[0].Name != "Legit TV" {
+		t.Fatalf("conflicting device overwrote original: %+v", snap.Devices[0])
 	}
 }
 

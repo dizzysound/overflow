@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"net"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -48,7 +49,7 @@ func TestNTPTimingResponderSignalsReplyOnlyForRequests(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	g := newReceiverClockGate(time.Now().Add(time.Hour))
-	go ntpTimingResponder(ctx, server, g.markSynced)
+	go ntpTimingResponder(ctx, server, net.ParseIP("127.0.0.1"), g.markSynced)
 
 	// A 0xd3 response (e.g. to our own probe) must not count as a sync.
 	response := make([]byte, 32)
@@ -128,5 +129,74 @@ func TestLegacySessionGatesVideoOnReceiverClock(t *testing.T) {
 				t.Fatal("receiver's NTP request did not open the legacy video gate")
 			}
 		})
+	}
+}
+
+type stubPacketConn struct {
+	packets  chan stubPacket
+	writes   chan net.Addr
+	deadline time.Time
+}
+
+type stubPacket struct {
+	data []byte
+	addr net.Addr
+}
+
+func (c *stubPacketConn) ReadFrom(p []byte) (int, net.Addr, error) {
+	pkt, ok := <-c.packets
+	if !ok {
+		return 0, nil, net.ErrClosed
+	}
+	n := copy(p, pkt.data)
+	return n, pkt.addr, nil
+}
+
+func (c *stubPacketConn) WriteTo(p []byte, addr net.Addr) (int, error) {
+	c.writes <- addr
+	return len(p), nil
+}
+
+func (c *stubPacketConn) Close() error                       { return nil }
+func (c *stubPacketConn) LocalAddr() net.Addr                { return &net.UDPAddr{IP: net.ParseIP("10.0.0.1"), Port: 60000} }
+func (c *stubPacketConn) SetDeadline(t time.Time) error      { c.deadline = t; return nil }
+func (c *stubPacketConn) SetReadDeadline(t time.Time) error  { c.deadline = t; return nil }
+func (c *stubPacketConn) SetWriteDeadline(t time.Time) error { c.deadline = t; return nil }
+
+func TestNTPTimingResponderDropsUnexpectedPeerIP(t *testing.T) {
+	conn := &stubPacketConn{
+		packets: make(chan stubPacket, 2),
+		writes:  make(chan net.Addr, 2),
+	}
+	req := make([]byte, 32)
+	req[0], req[1] = 0x80, 0xd2
+
+	var replies atomic.Int32
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go ntpTimingResponder(ctx, conn, net.ParseIP("10.0.0.50"), func() { replies.Add(1) })
+
+	// Spoofed packet from another host must be ignored.
+	conn.packets <- stubPacket{data: req, addr: &net.UDPAddr{IP: net.ParseIP("10.0.0.99"), Port: 50000}}
+	// Valid packet from expected receiver must be answered.
+	conn.packets <- stubPacket{data: req, addr: &net.UDPAddr{IP: net.ParseIP("10.0.0.50"), Port: 50001}}
+
+	select {
+	case addr := <-conn.writes:
+		udpAddr := addr.(*net.UDPAddr)
+		if !udpAddr.IP.Equal(net.ParseIP("10.0.0.50")) {
+			t.Fatalf("reply sent to %v, want 10.0.0.50", udpAddr)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for valid timing reply")
+	}
+
+	if got := replies.Load(); got != 1 {
+		t.Fatalf("onReply called %d times, want 1", got)
+	}
+	select {
+	case extra := <-conn.writes:
+		t.Fatalf("unexpected extra reply to %v", extra)
+	default:
 	}
 }

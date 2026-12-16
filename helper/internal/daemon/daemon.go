@@ -1,7 +1,10 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
+	"crypto/ed25519"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -121,6 +125,7 @@ type DeviceInfo struct {
 	IP       string `json:"ip"`
 	Port     int    `json:"port"`
 	DeviceID string `json:"device_id"`
+	PK       string `json:"pk,omitempty"`
 }
 
 // Config holds daemon configuration.
@@ -181,11 +186,12 @@ func validatePortRange(portMin, portMax int) error {
 	return nil
 }
 
-// DefaultSocketPath returns the default socket path using XDG_RUNTIME_DIR.
+// DefaultSocketPath returns the default socket path using XDG_RUNTIME_DIR,
+// or a private per-UID directory under /tmp when XDG_RUNTIME_DIR is unset.
 func DefaultSocketPath() string {
 	dir := os.Getenv("XDG_RUNTIME_DIR")
 	if dir == "" {
-		dir = "/tmp"
+		dir = filepath.Join("/tmp", fmt.Sprintf("doubletake-%d", os.Getuid()))
 	}
 	return filepath.Join(dir, "doubletake.sock")
 }
@@ -405,6 +411,10 @@ func New(cfg Config) (*Daemon, error) {
 func (d *Daemon) Run(ctx context.Context) error {
 	airplay.SetDebugMode(d.cfg.Debug)
 
+	if err := ensurePrivateSocketDir(d.cfg.SocketPath); err != nil {
+		return err
+	}
+
 	// Acquire an advisory lock before removing a stale socket. Without this, a
 	// second daemon can unlink the first daemon's live listener and bind a new
 	// socket at the same pathname, leaving both daemons and their captures alive.
@@ -418,14 +428,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 		return err
 	}
 
-	ln, err := net.Listen("unix", d.cfg.SocketPath)
+	ln, err := listenUnixSocket(d.cfg.SocketPath)
 	if err != nil {
 		return fmt.Errorf("listen %s: %w", d.cfg.SocketPath, err)
-	}
-	// Owner-only permissions
-	if err := os.Chmod(d.cfg.SocketPath, 0700); err != nil {
-		ln.Close()
-		return fmt.Errorf("chmod socket: %w", err)
 	}
 
 	// Start continuous mDNS discovery in the background
@@ -568,6 +573,10 @@ func (d *Daemon) backgroundDiscover(ctx context.Context) {
 			// Update last-seen timestamps and merge new devices, keeping any
 			// TXT-derived fields a partial record would otherwise blank.
 			for _, dev := range found {
+				if d.hasConflictingPK(known, dev) {
+					log.Printf("[daemon] warning: ignoring conflicting advertisement for deviceID %s from %s", dev.DeviceID, dev.IP)
+					continue
+				}
 				d.deviceLastSeen[dev.IP] = now
 				if prev, ok := known[dev.IP]; ok {
 					known[dev.IP] = mergeDiscoveredDevice(prev, dev)
@@ -602,11 +611,13 @@ func (d *Daemon) backgroundDiscover(ctx context.Context) {
 	}
 }
 
+const maxControlRequestBytes = 64 * 1024
+
 func (d *Daemon) handleConn(conn net.Conn) {
 	defer conn.Close()
 	conn.SetDeadline(time.Now().Add(30 * time.Second))
 
-	dec := json.NewDecoder(conn)
+	dec := json.NewDecoder(io.LimitReader(conn, maxControlRequestBytes))
 	enc := json.NewEncoder(conn)
 
 	var req Request
@@ -760,6 +771,21 @@ func requiredPairingCredentialKind(info *airplay.ReceiverInfo) CredentialKind {
 	default:
 		return ""
 	}
+}
+
+// forcedFullPairing marks the case where a modern receiver must run an
+// explicit PIN pairing because a saved record has no receiver key to verify.
+const forcedFullPairing CredentialKind = "forced-pin"
+
+// fullPairingKind picks the pairing path. Legacy password and PIN receivers
+// keep their own path. Otherwise a saved record with no trust material forces
+// full pairing instead of transient pairing.
+func fullPairingKind(info *airplay.ReceiverInfo, needFullPairing bool) CredentialKind {
+	kind := requiredPairingCredentialKind(info)
+	if kind == "" && needFullPairing {
+		return forcedFullPairing
+	}
+	return kind
 }
 
 func restoreSavedPairing(client *airplay.AirPlayClient, saved *airplay.SavedCredentials) error {
@@ -1050,6 +1076,15 @@ func (d *Daemon) connectAndStream(ctx context.Context, entry *activeStream, targ
 
 	deviceID := info.DeviceID
 	savedCreds := d.credStore.Lookup(deviceID)
+	// Only raw records pin the /info key. A HAP record pins the pair-setup M6
+	// key, which differs from /info pk on some receivers (AppleTV5,3).
+	if savedCreds != nil && savedCreds.PairingProtocol != airplay.PairingProtocolHAP &&
+		len(savedCreds.ServerEd25519Public) == ed25519.PublicKeySize &&
+		len(info.PK) == ed25519.PublicKeySize && !bytes.Equal(info.PK, savedCreds.ServerEd25519Public) {
+		removeStream(fmt.Sprintf("%v: /info public key does not match paired identity for %s",
+			airplay.ErrServerIdentityMismatch, deviceID))
+		return
+	}
 	screenCastRestoreToken := ""
 	if savedCreds != nil {
 		screenCastRestoreToken = savedCreds.RestoreToken
@@ -1069,21 +1104,26 @@ func (d *Daemon) connectAndStream(ctx context.Context, entry *activeStream, targ
 
 	log.Printf("[daemon] connected to %s (model: %s, deviceID: %s)", info.Name, info.Model, deviceID)
 
-	pairWithCredentialValue := func(value string) error {
+	pairWithCredentialFunc := func(value string, pair func(context.Context, string) error) error {
 		credential = value
-		if err := client.Pair(ctx, value); err != nil {
+		if err := pair(ctx, value); err != nil {
 			return err
 		}
 		if client.PairKeys != nil {
-			if err := d.credStore.SavePairing(deviceID, client.PairingID,
+			if err := d.credStore.SavePairingWithServer(deviceID, client.PairingID,
 				client.PairKeys.Ed25519Public, client.PairKeys.Ed25519Private,
-				client.PairingProtocol()); err != nil {
+				client.PairingProtocol(),
+				client.PairKeys.ServerIdentifier, client.PairKeys.ServerEd25519Public); err != nil {
 				log.Printf("[daemon] warning: failed to save credentials: %v", err)
 			} else {
 				log.Printf("[daemon] credentials saved for %s (deviceID: %s)", info.Name, deviceID)
 			}
 		}
 		return nil
+	}
+
+	pairWithCredentialValue := func(value string) error {
+		return pairWithCredentialFunc(value, client.Pair)
 	}
 
 	waitForCredential := func(kind CredentialKind) (string, error) {
@@ -1132,13 +1172,29 @@ func (d *Daemon) connectAndStream(ctx context.Context, entry *activeStream, targ
 
 	// Pairing
 	paired := false
+	// needFullPairing is set when a saved record cannot be checked (no pinned
+	// key and the receiver advertises none). Only an authenticated full (PIN)
+	// pairing can establish the receiver identity, so transient pairing is skipped.
+	needFullPairing := false
 	if savedCreds != nil && savedCreds.HasPairingCredentials() {
 		verifyErr := restoreSavedPairing(client, savedCreds)
 		if verifyErr == nil {
 			verifyErr = client.PairVerify(ctx)
 		}
 		if verifyErr != nil {
-			log.Printf("[daemon] pair-verify with saved creds failed: %v", verifyErr)
+			if errors.Is(verifyErr, airplay.ErrServerIdentityMismatch) {
+				removeStream(fmt.Sprintf("pair-verify rejected receiver identity: %v", verifyErr))
+				return
+			}
+			if errors.Is(verifyErr, airplay.ErrNoTrustMaterial) {
+				// Legacy record without a stored receiver key, and the receiver
+				// advertises none: nothing to check against. Not a mismatch. Re-pair
+				// through the authenticated flow, which stores the receiver identity.
+				log.Printf("[daemon] saved credentials for %s have no receiver key to pin; re-pairing: %v", info.Name, verifyErr)
+				needFullPairing = true
+			} else {
+				log.Printf("[daemon] pair-verify with saved creds failed: %v", verifyErr)
+			}
 			if err := reconnect(); err != nil {
 				removeStream(fmt.Sprintf("reconnect failed: %v", err))
 				return
@@ -1146,6 +1202,18 @@ func (d *Daemon) connectAndStream(ctx context.Context, entry *activeStream, targ
 		} else {
 			paired = true
 			log.Printf("[daemon] pair-verify succeeded for %s", info.Name)
+			// Trust-on-migration: a legacy record has no stored receiver key. The
+			// authenticated pair-verify just proved the receiver holds one, so
+			// pin it once. Later connections then fail closed on any change.
+			if pk := client.PairKeys; pk != nil && pk.ServerKeyLearned && len(pk.ServerEd25519Public) == ed25519.PublicKeySize {
+				if err := d.credStore.SavePairingWithServer(deviceID, client.PairingID,
+					pk.Ed25519Public, pk.Ed25519Private, client.PairingProtocol(),
+					pk.ServerIdentifier, pk.ServerEd25519Public); err != nil {
+					log.Printf("[daemon] warning: failed to pin receiver key for %s: %v", info.Name, err)
+				} else {
+					log.Printf("[daemon] pinned receiver key for %s (trust-on-migration, deviceID: %s)", info.Name, deviceID)
+				}
+			}
 		}
 	} else if savedCreds != nil {
 		log.Printf("[daemon] saved credentials have no usable pair-verify keys, skipping")
@@ -1167,11 +1235,42 @@ func (d *Daemon) connectAndStream(ctx context.Context, entry *activeStream, targ
 			return nil
 		}
 
+		// Forced full pairing on a modern receiver: the PIN is a separate secret
+		// from the playback password. Never reuse one for the other, and keep
+		// the password (if any) for the Digest guard below.
+		pairWithSeparatePIN := func() error {
+			pin := ""
+			if !info.RequiresPassword() {
+				pin = credential // supplied up front; it can only be the PIN
+			}
+			if pin == "" {
+				value, err := waitForCredential(CredentialKindPIN)
+				if err != nil {
+					return fmt.Errorf("wait for %s: %w", CredentialKindPIN, err)
+				}
+				pin = value
+			}
+			password := credential
+			if err := pairWithCredentialFunc(pin, client.PairWithPIN); err != nil {
+				return fmt.Errorf("%s pairing: %w", CredentialKindPIN, err)
+			}
+			credential = password
+			if info.RequiresPassword() {
+				client.SetPassword(password)
+			}
+			return nil
+		}
+
 		// Resolve the password/PIN status bits against the pairing generation.
 		// Legacy password receivers consume the password in SRP. Modern receivers
 		// keep it solely for Digest and still perform transient HAP pairing, even
 		// when the receiver also publishes the on-screen PIN bit.
-		switch requiredPairingCredentialKind(info) {
+		switch fullPairingKind(info, needFullPairing) {
+		case forcedFullPairing:
+			if err := pairWithSeparatePIN(); err != nil {
+				removeStream(err.Error())
+				return
+			}
 		case CredentialKindPassword:
 			if err := pairWithCredential(CredentialKindPassword); err != nil {
 				removeStream(err.Error())
@@ -2056,6 +2155,29 @@ func (d *Daemon) detachAllLocked() daemonCleanup {
 	return cleanup
 }
 
+func (d *Daemon) hasConflictingPK(known map[string]airplay.AirPlayDevice, dev airplay.AirPlayDevice) bool {
+	if dev.DeviceID == "" || dev.PK == "" {
+		return false
+	}
+	if d.credStore != nil {
+		if saved := d.credStore.LookupFold(dev.DeviceID); saved != nil && saved.PairingProtocol != airplay.PairingProtocolHAP && len(saved.ServerEd25519Public) == ed25519.PublicKeySize {
+			pkBytes, err := hex.DecodeString(strings.TrimSpace(dev.PK))
+			if err == nil && len(pkBytes) == ed25519.PublicKeySize && !bytes.Equal(pkBytes, saved.ServerEd25519Public) {
+				return true
+			}
+		}
+	}
+	for ip, existing := range known {
+		if ip == dev.IP || existing.DeviceID == "" || existing.PK == "" {
+			continue
+		}
+		if strings.EqualFold(existing.DeviceID, dev.DeviceID) && !strings.EqualFold(existing.PK, dev.PK) {
+			return true
+		}
+	}
+	return false
+}
+
 func toDeviceInfos(devices []airplay.AirPlayDevice) []DeviceInfo {
 	infos := make([]DeviceInfo, len(devices))
 	for i, d := range devices {
@@ -2065,6 +2187,7 @@ func toDeviceInfos(devices []airplay.AirPlayDevice) []DeviceInfo {
 			IP:       d.IP,
 			Port:     d.Port,
 			DeviceID: d.DeviceID,
+			PK:       d.PK,
 		}
 	}
 	return infos

@@ -111,7 +111,6 @@ bool obs_module_load(void)
 #else
 	paths.helper_exe = bin + "/overflow-helper";
 #endif
-	paths.eld_disabled_path = bin + "/eld-encoder.disabled";
 	paths.settings_file = config_path("settings.json");
 	paths.creds_file = config_path("credentials.json");
 	g_controller = new Controller(paths);

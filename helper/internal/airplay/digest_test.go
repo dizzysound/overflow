@@ -66,6 +66,26 @@ func TestParseDigestChallenge(t *testing.T) {
 			value:  "",
 			wantOK: false,
 		},
+		{
+			name:   "crlf injection in realm",
+			value:  "Digest realm=\"airplay\r\nX-Injected: 1\", nonce=\"abc\"",
+			wantOK: false,
+		},
+		{
+			name:   "crlf injection in nonce",
+			value:  "Digest realm=\"airplay\", nonce=\"abc\nX-Injected: 1\"",
+			wantOK: false,
+		},
+		{
+			name:   "control char in nonce",
+			value:  "Digest realm=\"airplay\", nonce=\"abc\x00def\"",
+			wantOK: false,
+		},
+		{
+			name:   "backslash in realm",
+			value:  `Digest realm="air\\play", nonce="abc"`,
+			wantOK: false,
+		},
 	}
 
 	for _, tt := range tests {

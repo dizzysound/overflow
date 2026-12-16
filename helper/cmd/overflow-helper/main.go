@@ -31,6 +31,7 @@ func main() {
 	targetLatencyMs := flag.Int("target-latency-ms", 0, "joint audio/video playout latency in milliseconds, 0-2000 (0 = the automatic AirPlay policy)")
 	leadSlidePPM := flag.Int("lead-slide-ppm", 0, "rate at which a live session slides its TV delay, ppm of elapsed time, 1-5000 (0 = 300, for on-site tests)")
 	eldEncoder := flag.String("eld-encoder", "", "path to the eld-encoder program for AAC-ELD audio (default: eld-encoder next to this executable; when absent, AAC-ELD-only receivers get video without audio)")
+	noELDEncoder := flag.Bool("no-eld-encoder", false, "disable AAC-ELD audio encoding")
 	discovery := flag.String("discovery", "auto", "receiver discovery: auto (the Windows DNS-SD service when available, else the built-in mDNS listener) or zeroconf (built-in listener only)")
 	flag.Parse()
 
@@ -76,6 +77,7 @@ func main() {
 		}
 	}
 	airplay.SetELDEncoderPath(*eldEncoder)
+	airplay.SetELDEncoderDisabled(*noELDEncoder)
 	if err := airplay.SetDiscoveryBackend(*discovery); err != nil {
 		log.Fatal(err)
 	}

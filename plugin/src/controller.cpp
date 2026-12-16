@@ -274,7 +274,7 @@ airplay::HelperLaunch Controller::launch_config() const
 	// Explicit only: per-display leads travel on set_displays (latency_ms).
 	l.target_latency_ms = settings_.global.target_latency_ms;
 	if (!settings_.global.eld_encoder)
-		l.eld_encoder_path = paths_.eld_disabled_path; // absent encoder: AAC-ELD-only displays get video only
+		l.disable_eld_encoder = true; // absent encoder: AAC-ELD-only displays get video only
 	l.debug = settings_.global.verbose_helper_log;
 	return l;
 }

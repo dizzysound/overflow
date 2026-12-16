@@ -44,8 +44,8 @@ build_native() {
 	local out="$BUILD/native"
 	mkdir -p "$out"
 	# shellcheck disable=SC2046
-	cc -O2 -Wall -Wextra -Wno-unused-function -o "$out/eld-encoder" "$HERE/main.c" \
-		$(pkg-config --cflags --libs fdk-aac)
+	cc -O2 -Wall -Wextra -Wno-unused-function -fstack-protector-strong -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=2 \
+		-o "$out/eld-encoder" "$HERE/main.c" $(pkg-config --cflags --libs fdk-aac)
 	echo "built $out/eld-encoder"
 }
 
@@ -101,7 +101,8 @@ EOF
 
 	local exe="$ROOT/helper/bin/windows/eld-encoder.exe"
 	mkdir -p "$(dirname "$exe")"
-	"$cc" -O2 -Wall -Wextra -Wno-unused-function -static -o "$exe" "$HERE/main.c" \
+	"$cc" -O2 -Wall -Wextra -Wno-unused-function -fstack-protector-strong -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=2 \
+		-static -Wl,--nxcompat,--dynamicbase,--high-entropy-va -o "$exe" "$HERE/main.c" \
 		-I"$prefix/include" -L"$prefix/lib" -lfdk-aac -lm
 	"${MINGW_PREFIX}-strip" "$exe"
 	# The FDK license must travel with the binary.
@@ -141,7 +142,8 @@ build_macos() {
 
 	local exe="$ROOT/helper/bin/macos/eld-encoder"
 	mkdir -p "$(dirname "$exe")"
-	cc -O2 -Wall -Wextra -Wno-unused-function -arch arm64 -arch x86_64 -mmacosx-version-min=13.0 \
+	cc -O2 -Wall -Wextra -Wno-unused-function -fstack-protector-strong -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=2 \
+		-arch arm64 -arch x86_64 -mmacosx-version-min=13.0 \
 		-o "$exe" "$HERE/main.c" -I"$prefix/include" "$prefix/lib/libfdk-aac.a" -lc++
 	strip -x "$exe"
 	# Ad hoc by default; a Developer ID (CODESIGN_IDENT) also gets the hardened
@@ -169,18 +171,22 @@ build_linux() {
 	[ "$(uname -s)" = Linux ] || { echo "build.sh linux runs on Linux (or in a container)" >&2; exit 1; }
 	fetch_fdk
 	local prefix="$BUILD/linux-prefix"
-	build_fdk_static "$BUILD/fdk-aac-linux" "$prefix"
+	build_fdk_static "$BUILD/fdk-aac-linux" "$prefix" -DCMAKE_POSITION_INDEPENDENT_CODE=ON
 
 	local exe="$ROOT/helper/bin/linux/eld-encoder"
 	mkdir -p "$(dirname "$exe")"
-	cc -O2 -Wall -Wextra -Wno-unused-function -static -o "$exe" "$HERE/main.c" \
-		-I"$prefix/include" -L"$prefix/lib" -lfdk-aac -lm
+	local cflags=(-O2 -Wall -Wextra -Wno-unused-function -fstack-protector-strong -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=2)
+	if cc "${cflags[@]}" -fPIE -static-pie -o "$exe" "$HERE/main.c" -I"$prefix/include" -L"$prefix/lib" -lfdk-aac -lm 2>/dev/null; then
+		:
+	else
+		cc "${cflags[@]}" -static -o "$exe" "$HERE/main.c" -I"$prefix/include" -L"$prefix/lib" -lfdk-aac -lm
+	fi
 	strip "$exe"
 	cp "$BUILD/fdk-aac-${FDK_VERSION}/NOTICE" "$(dirname "$exe")/eld-encoder-FDK-AAC-NOTICE.txt"
 
 	echo "built $exe"
 	file "$exe"
-	file "$exe" | grep -q "statically linked" || { echo "not statically linked: $exe" >&2; exit 1; }
+	file -b -- "$exe" | grep -qE "statically linked|static-pie linked" || { echo "not statically linked: $exe" >&2; exit 1; }
 }
 
 # The .exe must load with nothing but Windows system DLLs next to it.

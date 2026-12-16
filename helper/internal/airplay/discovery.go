@@ -214,12 +214,42 @@ func isUsableMDNSAddress(ip net.IP) bool {
 	return ip != nil &&
 		!ip.IsUnspecified() &&
 		!ip.IsLoopback() &&
-		!ip.IsLinkLocalUnicast() &&
+		!isUnzonedIPv6LinkLocal(ip) &&
 		!ip.IsMulticast()
 }
 
+// isUnzonedIPv6LinkLocal reports whether ip is an IPv6 link-local address.
+// A bare net.IP carries no zone, so such an address cannot be dialed. IPv4
+// link-local (169.254/16) receivers are valid on isolated links and are kept.
+func isUnzonedIPv6LinkLocal(ip net.IP) bool {
+	return ip.To4() == nil && (ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast())
+}
+
+func isUsableReceiverIP(ip net.IP) bool {
+	if ip == nil || ip.IsUnspecified() || ip.IsLoopback() || isUnzonedIPv6LinkLocal(ip) || ip.IsMulticast() {
+		return false
+	}
+	return true
+}
+
+func filterUsableReceiverIPs(ips []net.IP) []net.IP {
+	out := make([]net.IP, 0, len(ips))
+	for _, ip := range ips {
+		if isUsableReceiverIP(ip) {
+			out = append(out, ip)
+		}
+	}
+	return out
+}
+
 func parseServiceEntry(entry *zeroconf.ServiceEntry) *AirPlayDevice {
-	if len(entry.AddrIPv4) == 0 && len(entry.AddrIPv6) == 0 {
+	if entry == nil || entry.Port < 1 || entry.Port > 65535 {
+		return nil
+	}
+
+	v4 := filterUsableReceiverIPs(entry.AddrIPv4)
+	v6 := filterUsableReceiverIPs(entry.AddrIPv6)
+	if len(v4) == 0 && len(v6) == 0 {
 		return nil
 	}
 
@@ -228,11 +258,11 @@ func parseServiceEntry(entry *zeroconf.ServiceEntry) *AirPlayDevice {
 		Port: entry.Port,
 	}
 
-	if len(entry.AddrIPv4) > 0 {
-		dev.IPs = append([]net.IP(nil), entry.AddrIPv4...)
+	if len(v4) > 0 {
+		dev.IPs = v4
 		dev.IP = selectDialAddress(dev.Name, dev.IPs).String()
-	} else if len(entry.AddrIPv6) > 0 {
-		dev.IP = entry.AddrIPv6[0].String()
+	} else {
+		dev.IP = v6[0].String()
 	}
 
 	populateDeviceFromTXT(dev, parseTXT(entry.Text))

@@ -77,3 +77,24 @@ TEST_CASE("multiple secrets on one line are each redacted independently")
 		"key: 0123456789abcdef0123456789abcdef iv: fedcba9876543210fedcba9876543210";
 	CHECK(redact_secrets(line) == "key: <redacted> iv: <redacted>");
 }
+
+TEST_CASE("url-safe base64 tokens are redacted while lowercase identifiers pass through")
+{
+	const std::string token = "token: AbCdEfGh1234567890-_AbCdEfGh1234567890__";
+	CHECK(redact_secrets(token) == "token: <redacted>");
+
+	const std::string ident = "setting: some_very_long_descriptive_configuration_identifier_name";
+	CHECK(redact_secrets(ident) == ident);
+}
+
+TEST_CASE("Authorization headers and JSON secret fields are redacted")
+{
+	const std::string auth = R"(Authorization: Digest username="AirPlay", response="deadbeef")";
+	CHECK(redact_secrets(auth) == "Authorization: <redacted>");
+
+	const std::string json_cmd = R"({"cmd":"credential","device_id":"AA:BB","value":"hunter2","pin":"1234"})";
+	CHECK(redact_secrets(json_cmd) == R"({"cmd":"credential","device_id":"AA:BB","value":"<redacted>","pin":"<redacted>"})");
+
+	const std::string json_seed = R"({"ed25519_seed": "abcd", "password": "pw\"1"})";
+	CHECK(redact_secrets(json_seed) == R"({"ed25519_seed": "<redacted>", "password": "<redacted>"})");
+}

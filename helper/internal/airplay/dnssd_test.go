@@ -60,6 +60,9 @@ func TestDeviceFromDNSSDAddressChoice(t *testing.T) {
 	for name, svc := range map[string]dnssdService{
 		"no address":        {Port: 7000},
 		"unspecified":       {IPv4: net.IPv4zero, Port: 7000},
+		"loopback":          {IPv4: net.IPv4(127, 0, 0, 1), Port: 7000},
+		"multicast":         {IPv4: net.IPv4(224, 0, 0, 251), Port: 7000},
+		"v6 loopback":       {IPv6: net.IPv6loopback, Port: 7000},
 		"link-local only":   {IPv6: net.ParseIP("fe80::1"), Port: 7000},
 		"zero port":         {IPv4: net.IPv4(10, 0, 0, 5)},
 		"mismatched values": {IPv4: net.IPv4(10, 0, 0, 5), Port: 7000, Keys: []string{"deviceid"}},
@@ -140,5 +143,12 @@ func TestDNSSDStructLayouts(t *testing.T) {
 		if c.got != c.want {
 			t.Errorf("%s = %d, want %d", c.name, c.got, c.want)
 		}
+	}
+}
+
+func TestDeviceFromDNSSDKeepsIPv4LinkLocal(t *testing.T) {
+	dev := deviceFromDNSSD(dnssdService{IPv4: net.IPv4(169, 254, 10, 5), Port: 7000})
+	if dev == nil || dev.IP != "169.254.10.5" {
+		t.Fatalf("got %+v, want IP 169.254.10.5", dev)
 	}
 }

@@ -3,6 +3,7 @@ package airplay
 import (
 	"context"
 	"net"
+	"strings"
 	"sync"
 	"time"
 )
@@ -45,6 +46,8 @@ const hostLookupTimeout = 2 * time.Second
 // failed to get one, moments ago.
 const hostLookupCacheTTL = 60 * time.Second
 
+const maxHostLookupCacheEntries = 256
+
 // lookupHostIPv4 resolves host (an mDNS "<instance>.local" name) for its
 // IPv4 addresses. Overridable for tests; defaults to the system resolver
 // bounded by hostLookupTimeout.
@@ -64,6 +67,14 @@ var (
 	hostLookupCache = map[string]hostLookupCacheEntry{}
 )
 
+func isLocalMDNSHostname(host string) bool {
+	trimmed := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+	if len(trimmed) <= len(".local") {
+		return false
+	}
+	return strings.HasSuffix(trimmed, ".local")
+}
+
 // lookupAdditionalIPv4 returns host's IPv4 addresses, using a cached result
 // when one was obtained within hostLookupCacheTTL. A failed or timed-out
 // lookup is cached too (as an empty result), so a host that consistently
@@ -71,7 +82,7 @@ var (
 // debug level and otherwise swallowed: the caller falls back to whatever
 // address it already had.
 func lookupAdditionalIPv4(host string) []net.IP {
-	if host == "" {
+	if !isLocalMDNSHostname(host) {
 		return nil
 	}
 
@@ -86,10 +97,33 @@ func lookupAdditionalIPv4(host string) []net.IP {
 	if err != nil {
 		dbg("[discovery] host name lookup for %q failed: %v", host, err)
 		addrs = nil
+	} else {
+		addrs = filterUsableReceiverIPs(addrs)
 	}
 
+	now := time.Now()
 	hostLookupMu.Lock()
-	hostLookupCache[host] = hostLookupCacheEntry{addrs: addrs, at: time.Now()}
+	if _, exists := hostLookupCache[host]; !exists && len(hostLookupCache) >= maxHostLookupCacheEntries {
+		for k, v := range hostLookupCache {
+			if now.Sub(v.at) >= hostLookupCacheTTL {
+				delete(hostLookupCache, k)
+			}
+		}
+		if len(hostLookupCache) >= maxHostLookupCacheEntries {
+			var oldestKey string
+			var oldestAt time.Time
+			for k, v := range hostLookupCache {
+				if oldestKey == "" || v.at.Before(oldestAt) {
+					oldestKey = k
+					oldestAt = v.at
+				}
+			}
+			if oldestKey != "" {
+				delete(hostLookupCache, oldestKey)
+			}
+		}
+	}
+	hostLookupCache[host] = hostLookupCacheEntry{addrs: addrs, at: now}
 	hostLookupMu.Unlock()
 	return addrs
 }
