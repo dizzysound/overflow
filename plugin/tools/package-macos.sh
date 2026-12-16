@@ -127,7 +127,7 @@ fi
 
 if [ -n "$NOTARY_PROFILE" ]; then
 	NOTARIZE_TMP="$(mktemp -d)"
-	ditto -c -k --keepParent "$BUNDLE" "$NOTARIZE_TMP/obs-overflow.zip"
+	ditto -c -k --norsrc --noextattr --keepParent "$BUNDLE" "$NOTARIZE_TMP/obs-overflow.zip"
 	notarize "$NOTARIZE_TMP/obs-overflow.zip"
 	xcrun stapler staple "$BUNDLE"
 	xcrun stapler validate "$BUNDLE"
@@ -137,8 +137,9 @@ if [ -n "$NOTARY_PROFILE" ]; then
 		xcrun stapler validate "$PKG"
 	fi
 fi
-# Zip after stapling, so the ticket is inside the zip.
-ditto -c -k --keepParent "$BUNDLE" "$ZIP"
+# Zip after stapling, so the ticket is inside the zip. --norsrc --noextattr keeps
+# com.apple.provenance out of the zip as "._" entries (they break codesign --verify after unzip).
+ditto -c -k --norsrc --noextattr --keepParent "$BUNDLE" "$ZIP"
 pkgutil --payload-files "$PKG" | grep -E "obs-overflow.plugin/Contents/MacOS/" || {
 	echo "the .pkg payload has no plugin binaries" >&2
 	exit 1
