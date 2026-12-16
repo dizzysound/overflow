@@ -252,6 +252,7 @@ func (bc *BroadcastCapture) Run() error {
 		return bc.runFrames()
 	}
 	buf := make([]byte, 256*1024)
+	var sinks []*BroadcastSink
 	for {
 		// Reserve this read's sequence before blocking in the source. A sink added
 		// at any point after this reservation must begin with the next read, not
@@ -264,7 +265,7 @@ func (bc *BroadcastCapture) Run() error {
 		n, readErr := bc.src.Read(buf)
 		if n > 0 {
 			bc.mu.Lock()
-			sinks := make([]*BroadcastSink, 0, len(bc.sinks))
+			sinks = sinks[:0]
 			for _, sink := range bc.sinks {
 				if sink.startSequence <= sequence {
 					sinks = append(sinks, sink)
@@ -283,6 +284,7 @@ func (bc *BroadcastCapture) Run() error {
 						bc.RemoveSink(s)
 					}
 				}
+				clear(sinks)
 			}
 		}
 		if readErr != nil {
@@ -296,6 +298,7 @@ func (bc *BroadcastCapture) Run() error {
 // encoder between receivers. Reserving the sequence before the blocking read
 // gives late sinks the same clean next-frame cutover as the byte path.
 func (bc *BroadcastCapture) runFrames() error {
+	var sinks []*BroadcastSink
 	for {
 		bc.mu.Lock()
 		bc.sequence++
@@ -305,7 +308,7 @@ func (bc *BroadcastCapture) runFrames() error {
 		frame, readErr := bc.src.ReadVideoAccessUnit()
 		if len(frame.AnnexB) > 0 {
 			bc.mu.Lock()
-			sinks := make([]*BroadcastSink, 0, len(bc.sinks))
+			sinks = sinks[:0]
 			for _, sink := range bc.sinks {
 				if sink.startSequence <= sequence {
 					sinks = append(sinks, sink)
@@ -322,6 +325,7 @@ func (bc *BroadcastCapture) runFrames() error {
 					bc.RemoveSink(sink)
 				}
 			}
+			clear(sinks)
 		}
 		if readErr != nil {
 			bc.finish(readErr)
@@ -482,33 +486,25 @@ func (s *BroadcastSink) enqueueFrame(frame VideoAccessUnit) error {
 		return nil
 	}
 
-	// Log after the sink lock is released so a slow stderr never holds up
-	// fan-out. Deferred first, so it runs after the Unlock below.
 	var episodeDiscarded int
 	var resync func()
-	defer func() {
-		if episodeDiscarded > 0 {
-			dbg("[BROADCAST] sink backlog (%s): discarded %d queued frames; dropping until next IDR", s.label, episodeDiscarded)
-		}
-		if resync != nil {
-			resync()
-		}
-	}()
 
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.dropToKeyframe && s.waitingForIDR && !s.closed && !s.inputClosed {
 		if !externalAUHasIDR(frame.AnnexB) {
 			s.droppedFrames++
+			s.mu.Unlock()
 			return nil
 		}
 		s.waitingForIDR = false
 	}
 	for {
 		if s.closed || s.inputClosed {
+			s.mu.Unlock()
 			return io.ErrClosedPipe
 		}
 		if len(s.frameQueue) == 0 && len(frame.AnnexB) > s.maxQueuedBytes {
+			s.mu.Unlock()
 			return errBroadcastSinkBacklog
 		}
 		if s.backpressure && len(s.frameQueue) > 0 {
@@ -519,6 +515,7 @@ func (s *BroadcastSink) enqueueFrame(frame VideoAccessUnit) error {
 		}
 		if s.frameQueueExceedsLimitsLocked(frame) {
 			if !s.dropToKeyframe {
+				s.mu.Unlock()
 				return errBroadcastSinkBacklog
 			}
 			episodeDiscarded = len(s.frameQueue)
@@ -528,6 +525,13 @@ func (s *BroadcastSink) enqueueFrame(frame VideoAccessUnit) error {
 				s.waitingForIDR = true
 				s.waitingSince = time.Now()
 				resync = s.onResync
+				s.mu.Unlock()
+				if episodeDiscarded > 0 {
+					dbg("[BROADCAST] sink backlog (%s): discarded %d queued frames; dropping until next IDR", s.label, episodeDiscarded)
+				}
+				if resync != nil {
+					resync()
+				}
 				return nil
 			}
 			// The overflowing AU is itself a resync point; queue it now.
@@ -538,6 +542,11 @@ func (s *BroadcastSink) enqueueFrame(frame VideoAccessUnit) error {
 	s.queuedBytes += len(frame.AnnexB)
 	s.queuedFrameDuration += s.frameDuration
 	s.cond.Signal()
+	s.mu.Unlock()
+
+	if episodeDiscarded > 0 {
+		dbg("[BROADCAST] sink backlog (%s): discarded %d queued frames; dropping until next IDR", s.label, episodeDiscarded)
+	}
 	return nil
 }
 
@@ -651,16 +660,20 @@ func (s *BroadcastSink) Read(p []byte) (int, error) {
 	s.headOffset += n
 	s.queuedBytes -= n
 	if s.headOffset == len(chunk) {
+		// O(1) dequeue: clear the consumed slot and advance the slice. append
+		// compacts into a fresh array when the capacity at the tail runs out.
 		s.queue[0] = nil
 		s.queue = s.queue[1:]
-		s.headOffset = 0
-		s.cond.Broadcast()
-		if len(s.queue) == 0 {
+		if len(s.queue) == 0 && cap(s.queue) > 64 {
 			s.queue = nil
-			if s.inputClosed {
-				s.closeDoneLocked()
-				return n, nil
-			}
+		}
+		s.headOffset = 0
+		if s.blockedProducers > 0 {
+			s.cond.Broadcast()
+		}
+		if len(s.queue) == 0 && s.inputClosed {
+			s.closeDoneLocked()
+			return n, nil
 		}
 	}
 	return n, nil
@@ -683,8 +696,18 @@ func (s *BroadcastSink) ReadVideoAccessUnit() (VideoAccessUnit, error) {
 	}
 
 	frame := s.frameQueue[0]
-	s.frameQueue[0].AnnexB = nil
-	s.frameQueue = s.frameQueue[1:]
+	if len(s.frameQueue) == 1 {
+		s.frameQueue[0].AnnexB = nil
+		s.frameQueue = s.frameQueue[:0]
+	} else {
+		copy(s.frameQueue, s.frameQueue[1:])
+		last := len(s.frameQueue) - 1
+		s.frameQueue[last].AnnexB = nil
+		s.frameQueue = s.frameQueue[:last]
+	}
+	if cap(s.frameQueue) > 64 && len(s.frameQueue) == 0 {
+		s.frameQueue = nil
+	}
 	s.queuedBytes -= len(frame.AnnexB)
 	s.queuedFrameDuration -= s.frameDuration
 	if s.queuedFrameDuration < 0 {
@@ -692,13 +715,12 @@ func (s *BroadcastSink) ReadVideoAccessUnit() (VideoAccessUnit, error) {
 	}
 	// Wake a single-destination producer waiting to hand off the next complete
 	// AU. Broadcast is intentional because Close/finish share this condition.
-	s.cond.Broadcast()
-	if len(s.frameQueue) == 0 {
-		s.frameQueue = nil
-		if s.inputClosed && len(s.queue) == 0 {
-			s.closeDoneLocked()
-			return frame, nil
-		}
+	if s.blockedProducers > 0 {
+		s.cond.Broadcast()
+	}
+	if len(s.frameQueue) == 0 && s.inputClosed && len(s.queue) == 0 {
+		s.closeDoneLocked()
+		return frame, nil
 	}
 	return frame, nil
 }

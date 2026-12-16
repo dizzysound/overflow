@@ -842,3 +842,39 @@ func TestBroadcastCaptureClosesSinkAddedAfterSourceStops(t *testing.T) {
 		t.Fatal("sink added after capture stop remained open")
 	}
 }
+
+func TestBroadcastSinkFullBacklogDrain(t *testing.T) {
+	const chunks = 4096
+	s := newBroadcastSinkWithPolicy(nil, false)
+	s.maxQueuedChunks = chunks
+	for i := 0; i < chunks; i++ {
+		if err := s.enqueue([]byte{byte(i), byte(i >> 8)}); err != nil {
+			t.Fatalf("enqueue %d: %v", i, err)
+		}
+	}
+	buf := make([]byte, 2)
+	for i := 0; i < chunks; i++ {
+		n, err := s.Read(buf)
+		if err != nil || n != 2 || buf[0] != byte(i) || buf[1] != byte(i>>8) {
+			t.Fatalf("read %d = %d %x %v", i, n, buf, err)
+		}
+	}
+	if s.queuedBytes != 0 || len(s.queue) != 0 {
+		t.Fatalf("queuedBytes=%d len=%d after drain", s.queuedBytes, len(s.queue))
+	}
+}
+
+func BenchmarkBroadcastSinkBacklogDrain(b *testing.B) {
+	const chunks = 4096
+	buf := make([]byte, 2)
+	for i := 0; i < b.N; i++ {
+		s := newBroadcastSinkWithPolicy(nil, false)
+		s.maxQueuedChunks = chunks
+		for j := 0; j < chunks; j++ {
+			_ = s.enqueue([]byte{1, 2})
+		}
+		for j := 0; j < chunks; j++ {
+			_, _ = s.Read(buf)
+		}
+	}
+}

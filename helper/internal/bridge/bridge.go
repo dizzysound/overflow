@@ -1,6 +1,7 @@
 package bridge
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -261,22 +262,28 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 // commands to the main loop, which owns the Manager.
 func readLoop(ctx context.Context, cfg Config, in io.Reader, video *airplay.ExternalVideoSource,
 	audio *airplay.ExternalAudioSource, cmds chan<- Command, readErr chan<- error) {
+	br, ok := in.(*bufio.Reader)
+	if !ok || br.Size() < 256*1024 {
+		br = bufio.NewReaderSize(in, 256*1024)
+	}
+	var scratch []byte
 	helloSeen := false
 	clock := newClockMap(clockMapWindow, clockMapSlewPPM, clockMapStep)
 	for {
-		msg, err := ReadMessage(in)
+		msgType, msgPayload, nextScratch, err := readMessageInto(br, scratch)
+		scratch = nextScratch
 		if err != nil {
 			readErr <- err
 			return
 		}
-		if msg.Type != MsgHello && !helloSeen {
-			readErr <- fmt.Errorf("bridge: message type 0x%02x before hello", msg.Type)
+		if msgType != MsgHello && !helloSeen {
+			readErr <- fmt.Errorf("bridge: message type 0x%02x before hello", msgType)
 			return
 		}
-		switch msg.Type {
+		switch msgType {
 		case MsgHello:
 			var h Hello
-			if err := json.Unmarshal(msg.Payload, &h); err != nil {
+			if err := json.Unmarshal(msgPayload, &h); err != nil {
 				readErr <- fmt.Errorf("bridge: bad hello: %w", err)
 				return
 			}
@@ -286,13 +293,13 @@ func readLoop(ctx context.Context, cfg Config, in io.Reader, video *airplay.Exte
 			}
 			helloSeen = true
 		case MsgVideoAU, MsgAudioPCM:
-			media, err := DecodeMedia(msg.Payload)
+			media, err := DecodeMedia(msgPayload)
 			if err != nil {
 				readErr <- err
 				return
 			}
 			pts := mediaTime(clock, cfg.Now(), media)
-			if msg.Type == MsgVideoAU {
+			if msgType == MsgVideoAU {
 				_ = video.Push(airplay.VideoAccessUnit{AnnexB: media.Data, PTS: pts})
 			} else if err := audio.PushCaptured(media.CaptureNs, pts, media.Data); err != nil && !errors.Is(err, airplay.ErrExternalSourceClosed) {
 				readErr <- err
@@ -300,7 +307,7 @@ func readLoop(ctx context.Context, cfg Config, in io.Reader, video *airplay.Exte
 			}
 		case MsgCommand:
 			var c Command
-			if err := json.Unmarshal(msg.Payload, &c); err != nil {
+			if err := json.Unmarshal(msgPayload, &c); err != nil {
 				log.Printf("[bridge] ignoring malformed command: %v", err)
 				continue
 			}
@@ -310,7 +317,7 @@ func readLoop(ctx context.Context, cfg Config, in io.Reader, video *airplay.Exte
 				return
 			}
 		default:
-			log.Printf("[bridge] ignoring unknown message type 0x%02x", msg.Type)
+			log.Printf("[bridge] ignoring unknown message type 0x%02x", msgType)
 		}
 	}
 }

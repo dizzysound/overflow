@@ -891,7 +891,12 @@ func (c *AirPlayClient) hapPairVerify(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("write cipher: %w", err)
 	}
+	readCipher, err := chacha20poly1305.New(c.encReadKey)
+	if err != nil {
+		return fmt.Errorf("read cipher: %w", err)
+	}
 	c.encCipher = writeCipher
+	c.encReadCipher = readCipher
 	c.encWriteNonce = 0
 	c.encReadNonce = 0
 	c.encrypted = true

@@ -4,6 +4,7 @@
 package bridge
 
 import (
+	"bufio"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -32,6 +33,58 @@ var ErrMessageTooLarge = errors.New("bridge: message exceeds 16 MiB")
 type Message struct {
 	Type    byte
 	Payload []byte
+}
+
+const maxReusableBridgePayload = 256 * 1024
+
+// readMessageInto reads one bridge frame from br, reusing scratch for non-video
+// payloads up to 256 KiB. MsgVideoAU always receives a fresh slice because it is
+// fanned out asynchronously across room queues.
+func readMessageInto(br *bufio.Reader, scratch []byte) (typ byte, payload []byte, nextScratch []byte, err error) {
+	var n uint32
+	if hdr, peekErr := br.Peek(4); peekErr == nil {
+		n = binary.LittleEndian.Uint32(hdr)
+		_, _ = br.Discard(4)
+	} else {
+		var lenBuf [4]byte
+		if _, err = io.ReadFull(br, lenBuf[:]); err != nil {
+			if err == io.ErrUnexpectedEOF {
+				return 0, nil, scratch, fmt.Errorf("bridge: truncated length: %w", err)
+			}
+			return 0, nil, scratch, err
+		}
+		n = binary.LittleEndian.Uint32(lenBuf[:])
+	}
+	if n == 0 {
+		return 0, nil, scratch, errors.New("bridge: zero-length message")
+	}
+	if n > MaxMessage {
+		return 0, nil, scratch, ErrMessageTooLarge
+	}
+	typ, err = br.ReadByte()
+	if err != nil {
+		if err == io.EOF {
+			err = io.ErrUnexpectedEOF
+		}
+		return 0, nil, scratch, fmt.Errorf("bridge: truncated message: %w", err)
+	}
+	payloadLen := int(n - 1)
+	if typ != MsgVideoAU && payloadLen <= maxReusableBridgePayload {
+		if cap(scratch) < payloadLen {
+			scratch = make([]byte, payloadLen)
+		} else {
+			scratch = scratch[:payloadLen]
+		}
+		payload = scratch
+	} else {
+		payload = make([]byte, payloadLen)
+	}
+	if payloadLen > 0 {
+		if _, err = io.ReadFull(br, payload); err != nil {
+			return 0, nil, scratch, fmt.Errorf("bridge: truncated message: %w", err)
+		}
+	}
+	return typ, payload, scratch, nil
 }
 
 // ReadMessage reads one frame: u32 little-endian length (type byte + payload),

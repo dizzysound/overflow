@@ -215,3 +215,85 @@ func TestPlistStreamPortsRejectsOutOfRangePorts(t *testing.T) {
 		t.Fatalf("out-of-range ports accepted: data=%d control=%d", dataPort, controlPort)
 	}
 }
+
+// referenceFindStartCode is the pre-optimization scan, kept to pin behaviour.
+func referenceFindStartCode(b []byte, from int) int {
+	if from < 0 {
+		from = 0
+	}
+	for i := from; i+3 < len(b); i++ {
+		if b[i] == 0x00 && b[i+1] == 0x00 {
+			if b[i+2] == 0x01 {
+				return i
+			}
+			if b[i+2] == 0x00 && b[i+3] == 0x01 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+func TestFindStartCodeFourByteAtBoundary(t *testing.T) {
+	cases := [][]byte{
+		{0x65, 0x00, 0x00, 0x00, 0x01},
+		{0x00, 0x00, 0x00, 0x01},
+		{0x00, 0x00, 0x01},
+		{0x00, 0x00, 0x01, 0x65},
+		{0x00, 0x00, 0x00, 0x00, 0x01},
+		{0x00, 0x00, 0x00, 0x01, 0x65, 0x00, 0x00, 0x00, 0x01},
+	}
+	for _, b := range cases {
+		for from := 0; from <= len(b); from++ {
+			if got, want := findStartCode(b, from), referenceFindStartCode(b, from); got != want {
+				t.Fatalf("findStartCode(%x, %d) = %d, want %d", b, from, got, want)
+			}
+		}
+	}
+}
+
+func TestFindStartCodeMatchesReferenceExhaustive(t *testing.T) {
+	// Every byte string over {0,1,2} up to length 9.
+	var rec func(b []byte)
+	rec = func(b []byte) {
+		for from := 0; from <= len(b); from++ {
+			if got, want := findStartCode(b, from), referenceFindStartCode(b, from); got != want {
+				t.Fatalf("findStartCode(%x, %d) = %d, want %d", b, from, got, want)
+			}
+		}
+		if len(b) == 9 {
+			return
+		}
+		for _, v := range []byte{0, 1, 2} {
+			rec(append(b[:len(b):len(b)], v))
+		}
+	}
+	rec(nil)
+}
+
+func TestH264ParserSplitAfterFourByteStartCode(t *testing.T) {
+	nal1 := []byte{0x67, 0x42, 0x00, 0x1e}
+	nal2 := []byte{0x65, 0x88, 0x84}
+	nal3 := []byte{0x41, 0x9a}
+	stream := []byte{0, 0, 0, 1}
+	stream = append(stream, nal1...)
+	stream = append(stream, 0, 0, 0, 1)
+	stream = append(stream, nal2...)
+	stream = append(stream, 0, 0, 0, 1)
+	stream = append(stream, nal3...)
+	stream = append(stream, 0, 0, 0, 1) // terminator so the last NAL is emitted
+
+	whole := newH264Parser().Push(stream)
+	for split := 1; split < len(stream); split++ {
+		p := newH264Parser()
+		got := append(p.Push(stream[:split:split]), p.Push(stream[split:])...)
+		if len(got) != len(whole) {
+			t.Fatalf("split %d: %d NALs, want %d", split, len(got), len(whole))
+		}
+		for i := range got {
+			if !bytes.Equal(got[i], whole[i]) {
+				t.Fatalf("split %d NAL %d = %x, want %x", split, i, got[i], whole[i])
+			}
+		}
+	}
+}

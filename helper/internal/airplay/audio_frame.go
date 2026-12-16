@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"slices"
 	"sync"
 	"time"
 )
@@ -41,10 +42,11 @@ type audioPCMFramePositionReader interface {
 // rtpL16PCMFrameReader consumes RFC4571-framed RTP/L16 produced by GStreamer.
 // RTP packet boundaries do not need to match AirPlay codec-frame boundaries.
 type rtpL16PCMFrameReader struct {
-	reader io.Reader
-	now    func() time.Time
-	packet []byte
-	pcm    []byte
+	reader  io.Reader
+	now     func() time.Time
+	packet  []byte
+	pcm     []byte
+	pcmHead int
 
 	haveTimeline    bool
 	timelinePTS     time.Time
@@ -82,9 +84,9 @@ func (r *rtpL16PCMFrameReader) ReadPCMFramePosition(dst []byte) (audioPCMFramePo
 		return audioPCMFramePosition{}, fmt.Errorf("RTP audio: PCM frame size %d is not whole stereo S16 samples", len(dst))
 	}
 
-	for len(r.pcm) < len(dst) {
+	for len(r.pcm)-r.pcmHead < len(dst) {
 		if err := r.readPacket(); err != nil {
-			if err == io.EOF && len(r.pcm) != 0 {
+			if err == io.EOF && len(r.pcm)-r.pcmHead != 0 {
 				return audioPCMFramePosition{}, io.ErrUnexpectedEOF
 			}
 			return audioPCMFramePosition{}, err
@@ -95,8 +97,12 @@ func (r *rtpL16PCMFrameReader) ReadPCMFramePosition(dst []byte) (audioPCMFramePo
 	// Use the newest packet's RTP/PTS correlation. This retains slow source-clock
 	// rate changes instead of extrapolating forever from the first packet.
 	pts := r.timelinePTS.Add(audioSamplesDuration(uint64(uint32(sourceRTP - r.timelineRTP))))
-	copy(dst, r.pcm[:len(dst)])
-	r.pcm = r.pcm[len(dst):]
+	copy(dst, r.pcm[r.pcmHead:r.pcmHead+len(dst)])
+	r.pcmHead += len(dst)
+	if r.pcmHead == len(r.pcm) {
+		r.pcm = r.pcm[:0]
+		r.pcmHead = 0
+	}
 	r.consumedSamples += uint64(len(dst) / audioBytesPerSampleFrame)
 	return audioPCMFramePosition{PTS: pts, SourceRTP: sourceRTP, HasSourceRTP: true}, nil
 }
@@ -131,7 +137,7 @@ func (r *rtpL16PCMFrameReader) readPacket() error {
 		if discontinuous {
 			r.discontinuities++
 			dbg("[AUDIO] capture discontinuity: seq=%d->%d rtp=%d->%d pts-delta=%d samples; dropping %d partial PCM bytes",
-				r.sequence, header.sequence, expectedRTP, header.timestamp, ptsDeltaSamples, len(r.pcm))
+				r.sequence, header.sequence, expectedRTP, header.timestamp, ptsDeltaSamples, len(r.pcm)-r.pcmHead)
 		}
 	}
 	if !discontinuous {
@@ -143,6 +149,7 @@ func (r *rtpL16PCMFrameReader) readPacket() error {
 	}
 	if discontinuous {
 		r.pcm = r.pcm[:0]
+		r.pcmHead = 0
 		r.timelinePTS = packetPTS
 		r.timelineRTP = header.timestamp
 		r.receivedSamples = 0
@@ -150,10 +157,20 @@ func (r *rtpL16PCMFrameReader) readPacket() error {
 		r.haveTimeline = true
 	}
 
+	if r.pcmHead > 0 && len(r.pcm)+len(payload) > cap(r.pcm) {
+		avail := len(r.pcm) - r.pcmHead
+		copy(r.pcm[:avail], r.pcm[r.pcmHead:])
+		r.pcm = r.pcm[:avail]
+		r.pcmHead = 0
+	}
+	oldLen := len(r.pcm)
+	r.pcm = slices.Grow(r.pcm, len(payload))[:oldLen+len(payload)]
+	dst := r.pcm[oldLen:]
 	// RTP L16 is network byte order. Both built-in ALAC and optional FDK-AAC
 	// encoders consume the original interleaved S16LE representation.
 	for i := 0; i < len(payload); i += audioBytesPerSample {
-		r.pcm = append(r.pcm, payload[i+1], payload[i])
+		dst[i] = payload[i+1]
+		dst[i+1] = payload[i]
 	}
 	r.receivedSamples += packetSamples
 	r.havePacket = true

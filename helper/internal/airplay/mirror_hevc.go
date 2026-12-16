@@ -176,6 +176,9 @@ func (s *MirrorSession) streamHEVCFrames(ctx context.Context, capture *ScreenCap
 		}
 	}
 	var current, sent [3][]byte // VPS, SPS, PPS
+	var frame []byte
+	var encBuf []byte
+	var nalBuf [][]byte
 	primed := false
 	frameCount := 0
 	var lastProgress time.Time
@@ -192,10 +195,11 @@ func (s *MirrorSession) streamHEVCFrames(ctx context.Context, capture *ScreenCap
 			}
 			return fmt.Errorf("read timestamped HEVC capture: %w", err)
 		}
-		var frame []byte
+		frame = frame[:0]
 		keyframe, hasVCL := false, false
 		var types strings.Builder
-		for _, wrapped := range splitAnnexBAccessUnit(unit.AnnexB) {
+		nalBuf = splitAnnexBAccessUnitInto(unit.AnnexB, nalBuf[:0])
+		for _, wrapped := range nalBuf {
 			raw := stripStartCode(wrapped)
 			typ := hevcNALType(raw)
 			if frameCount < 12 {
@@ -212,7 +216,7 @@ func (s *MirrorSession) streamHEVCFrames(ctx context.Context, capture *ScreenCap
 			default:
 				// Preserve prefix/suffix SEI: HDR mastering/content-light metadata is
 				// carried there when the source and encoder actually provide it.
-				frame = append(frame, avccWrap(raw)...)
+				frame = appendAVCC(frame, raw)
 				if typ <= 31 {
 					hasVCL = true
 					if typ >= 16 && typ <= 21 {
@@ -249,10 +253,14 @@ func (s *MirrorSession) streamHEVCFrames(ctx context.Context, capture *ScreenCap
 			}
 			primed = true
 		}
-		if s.streamCipher != nil {
-			frame = s.streamCipher(frame)
+		out := frame
+		if s.mirrorCipher != nil {
+			encBuf = s.mirrorCipher.EncryptFrameInto(encBuf[:0], frame)
+			out = encBuf
+		} else if s.streamCipher != nil {
+			out = s.streamCipher(frame)
 		}
-		if err := s.sendFrame(frame, keyframe, timestamp, timeline); err != nil {
+		if err := s.sendFrame(out, keyframe, timestamp, timeline); err != nil {
 			return fmt.Errorf("send HEVC frame: %w", err)
 		}
 		if frameCount == 0 {
@@ -264,7 +272,7 @@ func (s *MirrorSession) streamHEVCFrames(ctx context.Context, capture *ScreenCap
 		}
 		frameCount++
 		if frameCount <= 12 {
-			dbg("[STREAM] HEVC frame %d key=%v bytes=%d NALs=%s", frameCount, keyframe, len(frame), types.String())
+			dbg("[STREAM] HEVC frame %d key=%v bytes=%d NALs=%s", frameCount, keyframe, len(out), types.String())
 		}
 		if time.Since(lastProgress) >= 5*time.Second {
 			if unit.PTS.IsZero() {
