@@ -47,13 +47,13 @@ built on a Mac with `plugin/tools/package-macos.sh` and these environment variab
 ```bash
 CODESIGN_IDENT="Developer ID Application: Name (TEAMID)" \
 INSTALLER_IDENT="Developer ID Installer: Name (TEAMID)" \
-NOTARY_PROFILE=<notarytool keychain profile> \
+NOTARY_PROFILE="your-notary-profile" \
 plugin/tools/package-macos.sh
 ```
 
 `CODESIGN_IDENT` signs the plugin and its helper programs with the hardened runtime and a secure
 timestamp. `INSTALLER_IDENT` signs the `.pkg`. `NOTARY_PROFILE` notarizes and staples the plugin
-and the `.pkg`, then runs `spctl` on both. Create the profile once with
+and the `.pkg`, then verifies the plugin signature and staple and runs `spctl` on the `.pkg`. Create the profile once with
 `xcrun notarytool store-credentials`. Without `INSTALLER_IDENT` the `.pkg` stays unsigned and
 unnotarized. Signing needs the login keychain unlocked, so run it in a Terminal on the Mac, not
 over ssh. Keep the certificates and the notary credentials out of the repository and CI.

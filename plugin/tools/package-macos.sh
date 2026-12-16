@@ -147,6 +147,7 @@ echo "built $PKG"
 echo "built $ZIP"
 shasum -a 256 "$PKG" "$ZIP"
 if [ -n "$NOTARY_PROFILE" ]; then
-	spctl -a -t exec -vv "$BUNDLE"
+	codesign --verify --deep --strict --verbose=2 "$BUNDLE"
+	xcrun stapler validate "$BUNDLE"
 	if [ -n "$INSTALLER_IDENT" ]; then spctl -a -t install -vv "$PKG"; fi
 fi
