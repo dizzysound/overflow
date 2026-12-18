@@ -21,12 +21,16 @@ Download the file for your system from the [Releases](../../../releases) page, t
 
 1. Right-click the `obs-overflow-<version>-windows-x64.zip` file and choose **Extract All...**.
 2. Open the folder `C:\ProgramData\obs-studio\plugins\`. The `ProgramData` folder is hidden. Type
-   the path in the address bar of File Explorer.
+   the path in the address bar of File Explorer. If the `plugins` folder does not exist, create it
+   first (in `C:\ProgramData\obs-studio\`, make a new folder named `plugins`).
 3. Put the `obs-overflow` folder from the zip into `plugins`. Check that this file exists:
    `C:\ProgramData\obs-studio\plugins\obs-overflow\bin\64bit\obs-overflow.dll`.
    If the file is one folder deeper, move the folder up one level. OBS does not load the plug-in from
    the wrong place.
 4. If Windows Firewall is on, allow `overflow-helper.exe` on private networks when Windows asks.
+   If Windows does not ask, the TV can show in the dock but sound and timing do not work. In that
+   case, add an inbound rule that allows `overflow-helper.exe` on UDP ports 60000-60099 for private
+   networks (see the Network section of [`plugin/README.md`](../plugin/README.md)).
 
 **macOS**
 
@@ -38,8 +42,9 @@ Download the file for your system from the [Releases](../../../releases) page, t
 
 **Linux**
 
-1. Extract `obs-overflow-<version>-linux-x86_64.tar.gz` into `~/.config/obs-studio/plugins/`.
-   For the OBS Flatpak, use `~/.var/app/com.obsproject.Studio/config/obs-studio/plugins/`.
+1. Make the plugins folder if it does not exist: `mkdir -p ~/.config/obs-studio/plugins`.
+   Extract `obs-overflow-<version>-linux-x86_64.tar.gz` into it. For the OBS Flatpak, use
+   `~/.var/app/com.obsproject.Studio/config/obs-studio/plugins/` (make it the same way).
 2. If a firewall is on (ufw or firewalld), allow UDP ports 60000-60099 from the network of the TVs.
 
 Start OBS. Open **Docks > Overflow**. The Overflow dock appears.
@@ -79,8 +84,10 @@ Click the gear at the end of the TV's line, or select the TV and click **Display
 
 Click **Advanced** at the bottom of the box to open more items. You do not need them at first:
 
-- **Sound and picture delay**: leave it on **Automatic (recommended)**. Overflow adds the delay a TV
-  needs so that sound and picture match the room.
+- **Sound and picture delay**: leave it on **Automatic (recommended)**. Overflow uses the delay of
+  OBS audio and video and the AirPlay timing of the TV to keep sound and picture together on that
+  TV. It does not hear the room. If the TV is in step with itself but not with a separate room
+  speaker system, set a fixed delay here by hand.
 - **This TV is on Wi-Fi (ride out short dropouts)**: turn it on only for a TV that is on Wi-Fi and
   not on a cable.
 - **TV address (only if it is not found)**, **TV port**, **Automatic delay style** and **Sound
@@ -145,7 +152,8 @@ Print this page. Do the checks in order.
 
 ### Sound and picture out of sync
 
-- [ ] Wait one minute. **Automatic (recommended)** adjusts the delay by itself.
+- [ ] Is the TV in step with itself but not with the room speakers? **Automatic (recommended)**
+      cannot hear the room. Set a fixed **Sound and picture delay** for that TV by hand.
 - [ ] Open the settings of that TV and click **Advanced**. Set **Sound and picture delay** back to
       **Automatic (recommended)**.
 - [ ] Is the TV on Wi-Fi? In the same **Advanced** area, turn on **This TV is on Wi-Fi (ride out short dropouts)**. A cable is better.
