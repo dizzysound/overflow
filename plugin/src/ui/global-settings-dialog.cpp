@@ -86,7 +86,7 @@ GlobalSettingsDialog::GlobalSettingsDialog(const airplay::GlobalSettings &global
 	latency_->setSuffix(QStringLiteral(" ms"));
 	latency_->setSpecialValueText(QStringLiteral("Automatic (recommended)"));
 	latency_->setToolTip(QStringLiteral(
-		"How long to hold the picture and sound back so they stay together on every TV. Automatic picks the smallest delay that keeps sound in step with OBS. Only set a number if you were told to."));
+		"How long to hold the picture and sound back so they stay together. It applies to every TV that has no fixed delay of its own; a fixed delay on one TV takes precedence. Automatic picks the smallest delay that keeps sound in step with OBS. Only set a number if you were told to."));
 	latency_->setValue(global.target_latency_ms);
 	adv_form->addRow(QStringLiteral("Sound and picture delay"), latency_);
 

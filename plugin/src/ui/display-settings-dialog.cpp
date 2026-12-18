@@ -112,7 +112,7 @@ DisplaySettingsDialog::DisplaySettingsDialog(const airplay::DisplaySettings &dis
 	wifi_tolerant_->setObjectName(QStringLiteral("wifiTolerant"));
 	wifi_tolerant_->setChecked(display.wifi_tolerant);
 	wifi_tolerant_->setToolTip(QStringLiteral(
-		"Adds a little extra buffering so short Wi-Fi hiccups do not freeze the picture. The picture and sound arrive 0.05 seconds later. Leave off for a TV on a network cable."));
+		"Lets Automatic delay add a little extra margin for a TV on Wi-Fi. It has no effect when this TV has a fixed delay below. Leave off for a TV on a network cable."));
 	adv_form->addRow(wifi_tolerant_);
 
 	tv_delay_ = new QSpinBox;
@@ -137,7 +137,7 @@ DisplaySettingsDialog::DisplaySettingsDialog(const airplay::DisplaySettings &dis
 	lead_mode_->addItem(QStringLiteral("Only add delay when needed"), QString());
 	lead_mode_->addItem(QStringLiteral("Add and remove delay as needed"), QStringLiteral("dynamic"));
 	lead_mode_->setCurrentIndex(std::max(0, lead_mode_->findData(QString::fromStdString(display.lead_mode))));
-	lead_mode_->setToolTip(QStringLiteral("What Automatic does when the sound starts to break up during a service. It never reconnects the TV."));
+	lead_mode_->setToolTip(QStringLiteral("What Automatic does when the sound starts to break up during a service. Helpers that support live changes adjust the delay without reconnecting. Other helpers may reconnect the TV."));
 	const auto sync_mode = [this] { lead_mode_->setEnabled(tv_delay_->value() == tv_delay_->minimum()); };
 	connect(tv_delay_, qOverload<int>(&QSpinBox::valueChanged), this, sync_mode);
 	sync_mode();
