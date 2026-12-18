@@ -17,9 +17,9 @@ class QLineEdit;
 class QListWidget;
 class QSpinBox;
 
-// Per-display settings: name, location, auto-reconnect, volume, manual
-// address, Wi-Fi tolerance, TV delay, idle policy, scenes to disconnect on,
-// and clearing the saved password.
+// Per-display settings. The basics (name, location, reconnect, audio, volume,
+// idle policy, scenes, saved password) come first; address, Wi-Fi tolerance,
+// sync delay and sound format sit in a collapsed "Advanced" group.
 class DisplaySettingsDialog : public QDialog {
 public:
 	// scenes: OBS's scene names, offered as "Disconnect on these scenes".
