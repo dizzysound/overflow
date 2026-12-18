@@ -84,7 +84,9 @@ Download the file for your system from [Releases](../../releases), close OBS, th
   `~/.config/obs-studio/plugins/` (for the OBS Flatpak,
   `~/.var/app/com.obsproject.Studio/config/obs-studio/plugins/`).
 
-Start OBS and open **Docks > Overflow**. Full instructions, upgrade steps and troubleshooting are in
+New to Overflow? The [volunteer guide](docs/volunteer-guide.md) takes you from install to a running
+room in about 10 minutes and has a Sunday-morning checklist. Start OBS and open **Docks > Overflow**.
+Full instructions, upgrade steps and troubleshooting are in
 [`plugin/README.md`](plugin/README.md).
 
 ## How it works
