@@ -41,6 +41,7 @@ target_sources(core-tests PRIVATE test_run_leads.cpp)
 target_sources(core-tests PRIVATE test_viewmodel.cpp)
 target_sources(core-tests PRIVATE test_media_queue.cpp)
 target_sources(core-tests PRIVATE test_supervisor.cpp)
+target_sources(core-tests PRIVATE test_remote_control.cpp)
 
 add_executable(stub-helper stub_helper.cpp)
 target_include_directories(stub-helper SYSTEM PRIVATE ../core/third_party)
