@@ -1124,14 +1124,14 @@ std::string Controller::sync_test_delay_text(const std::string &device_id) const
 		if (it != live_effective_.end())
 			effective = it->second;
 	}
-	if (effective <= 0 && view_->in_session(device_id)) {
+	if (effective <= 0 && view_->is_live(device_id)) {
 		// No measurement yet: the session still runs with the delay sent when it started.
 		const auto applied = applied_leads_.find(device_id);
 		if (applied != applied_leads_.end())
 			effective = applied->second;
 	}
 	return airplay::sync_test_delay_text(d, settings_.global.target_latency_ms, effective,
-					     view_->in_session(device_id));
+					     view_->is_live(device_id));
 }
 
 void Controller::forget_display(const std::string &device_id)
