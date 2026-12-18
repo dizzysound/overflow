@@ -39,10 +39,45 @@ Per-display settings, and the plugin's settings.
 - **Hands-off operation.** Start automatically with OBS, with streaming or with recording.
   Reconnects on its own when a TV or the network drops out, and has a per-display restart for a TV
   woken from standby.
+- **Hotkeys and remote control.** Blank, restore, start, stop and per-display on/off as OBS hotkeys
+  and as obs-websocket requests, for a Stream Deck or Companion (see
+  [Remote control](#remote-control)).
 - **Crash isolation.** AirPlay runs in a separate helper process. If it fails, OBS keeps running and
   the plugin restarts the helper.
 - **Network friendly.** Media is DSCP-marked (EF for audio, AF41 for video) so switches and Wi-Fi
   access points can prioritize it, and Wi-Fi-tolerant buffering can be turned on per display.
+
+## Remote control
+
+Every action is an OBS hotkey (Settings > Hotkeys, search "Overflow") and an obs-websocket vendor
+request. Both run the same code. The vendor name is `overflow`. Needs obs-websocket 5 (built into
+OBS 28 and later).
+
+| Hotkey | Request type | Request data |
+|---|---|---|
+| Overflow: blank all | `blank` | none |
+| Overflow: restore | `restore` | none |
+| Overflow: blank / restore (toggle) | `toggle_blank` | none |
+| Overflow: start all | `start` | none |
+| Overflow: stop all | `stop` | none |
+| Overflow: turn on / turn off *display* (one pair per saved display) | `display_on`, `display_off` | `{"display": "<name or device id>"}` |
+| none | `location_on`, `location_off` | `{"location": "<location>"}` |
+| none | `status` | none (read only) |
+
+Every request answers `success` (true or false), `error` (when false), `running`, `blanked` and
+`displays` (each with `id`, `name`, `location`, `enabled` and `state`). A request that fails changes
+nothing. A display name that two displays share is refused; use the device id.
+
+**What Blank does.** The helper has no pause command, so Blank stops sending to every TV, the same
+as Stop. The TVs go back to their own screen and each connection ends. Restore starts again and the
+TVs reconnect and pair from the saved pairing, with no new code. Reconnecting takes the usual
+connect time. Restore starts Overflow only if Blank stopped it, so a Restore after a manual Stop
+does nothing. Start and Stop forget a pending Restore.
+
+**Stream Deck.** Use a "Hotkey" action bound to the Overflow hotkey, or any tool that can send the
+obs-websocket `CallVendorRequest` request (Companion's OBS module has a vendor request action; its
+exact name depends on the version). Use vendor name `overflow`, request type `blank`, request data `{}`. For one room, use
+type `display_off` with `{"display": "Lobby"}`.
 
 ## Supported receivers
 
@@ -135,6 +170,8 @@ note. Please judge the code on its merits, and report problems through the issue
 
 GPLv3 (see `LICENSE`). Code under `helper/` is LGPL-3.0 (see `helper/LICENSE`). `eld-encoder` links
 the Fraunhofer FDK AAC library and ships under its license (see `eld-encoder/LICENSE-NOTICE.md`).
+
+`plugin/src/third_party/obs-websocket-api.h` is from [obs-websocket](https://github.com/obsproject/obs-websocket) (GPL-2.0-or-later).
 
 The AirPlay sender is built on [doubletake](https://github.com/omarroth/doubletake) by Omar Roth.
 

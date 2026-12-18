@@ -4,6 +4,7 @@
 #include "airplay-output.hpp"
 #include "airplay/config_migration.hpp"
 #include "controller.hpp"
+#include "remote.hpp"
 #include "ui/airplay-dock.hpp"
 
 #include <obs-frontend-api.h>
@@ -24,6 +25,7 @@ OBS_MODULE_USE_DEFAULT_LOCALE(PLUGIN_NAME, "en-US")
 namespace {
 
 Controller *g_controller = nullptr;
+RemoteGlue *g_remote = nullptr;
 // OBS owns the dock through its dock frame; QPointer goes null if OBS
 // destroys it first.
 QPointer<AirPlayDock> g_dock;
@@ -130,6 +132,10 @@ bool obs_module_load(void)
 	obs_frontend_add_tools_menu_item("Overflow", show_airplay_dock, nullptr);
 	obs_frontend_add_tools_menu_item("Overflow: Save Diagnostic Log...", save_airplay_diagnostic_log, nullptr);
 
+	g_remote = new RemoteGlue(*g_controller, config_path("hotkeys.json"), g_controller);
+	QObject::connect(g_controller, &Controller::rows_changed, g_remote, [] { g_remote->sync_display_hotkeys(); },
+			 Qt::QueuedConnection);
+
 	obs_frontend_add_event_callback(on_frontend_event, nullptr);
 	obs_log(LOG_INFO, "plugin loaded (version %s)", PLUGIN_VERSION);
 	return true;
@@ -139,6 +145,8 @@ bool obs_module_load(void)
 // same TVs, so say so in the dock until the old one is removed.
 void obs_module_post_load(void)
 {
+	if (g_remote)
+		g_remote->register_vendor();
 	if (g_controller && obs_get_module(kLegacyModule))
 		g_controller->set_install_warning(std::string("the old ") + kLegacyModule +
 						  " plugin is still installed; remove it and restart OBS");
@@ -148,6 +156,10 @@ void obs_module_unload(void)
 {
 	obs_frontend_remove_event_callback(on_frontend_event, nullptr);
 	if (g_controller) {
+		// The remote glue is a child of the controller; free it first so no
+		// hotkey or websocket request reaches a half-freed controller.
+		delete g_remote;
+		g_remote = nullptr;
 		g_controller->shutdown();
 		// The dock holds a raw DockBackend pointer and may still have queued
 		// refreshes; delete it first (Qt drops its pending events) so nothing
