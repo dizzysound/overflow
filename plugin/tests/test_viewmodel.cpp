@@ -490,3 +490,16 @@ TEST_CASE("sync test: stop is sent only while a test runs, and a restarted helpe
 	f.vm.helper_restarted();
 	CHECK_FALSE(f.vm.sync_test_status("A").running);
 }
+
+TEST_CASE("sync test: stop is sent while the start reply is still pending")
+{
+	Fixture f;
+	ready_with_sync_test(f);
+	go_live(f, "A");
+	CHECK(f.vm.start_sync_test("A"));
+	CHECK_FALSE(f.vm.start_sync_test("A"));
+	f.sent.clear();
+	f.vm.stop_sync_test("A");
+	REQUIRE(f.sent.size() == 1);
+	CHECK(f.sent[0] == R"({"cmd":"test_stop","device_id":"A"})");
+}

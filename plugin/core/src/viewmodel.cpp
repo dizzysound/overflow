@@ -74,6 +74,7 @@ void DisplayListModel::apply(const Event &event)
 		sync_test_capable_ = ready->has("sync_test");
 	} else if (const auto *test = std::get_if<TestEvent>(&event)) {
 		SyncTestStatus &st = sync_tests_[test->device_id];
+		st.pending = false;
 		if (test->state == "running") {
 			st = SyncTestStatus{};
 			st.running = true;
@@ -93,7 +94,7 @@ void DisplayListModel::apply(const Event &event)
 bool DisplayListModel::start_sync_test(const std::string &device_id)
 {
 	SyncTestStatus &st = sync_tests_[device_id];
-	if (st.running)
+	if (st.running || st.pending)
 		return false;
 	st = SyncTestStatus{};
 	if (!sync_test_capable_) {
@@ -104,6 +105,7 @@ bool DisplayListModel::start_sync_test(const std::string &device_id)
 		st.refused = "not_live";
 		return false;
 	}
+	st.pending = true;
 	send_(test_start_command(device_id, kSyncTestSeconds));
 	return true;
 }
@@ -111,7 +113,7 @@ bool DisplayListModel::start_sync_test(const std::string &device_id)
 void DisplayListModel::stop_sync_test(const std::string &device_id)
 {
 	const auto it = sync_tests_.find(device_id);
-	if (it != sync_tests_.end() && it->second.running)
+	if (it != sync_tests_.end() && (it->second.running || it->second.pending))
 		send_(test_stop_command(device_id));
 }
 
@@ -137,8 +139,9 @@ void DisplayListModel::on_display_event(const DisplayEvent &e)
 	if (e.state != DisplayState::Live) {
 		// The helper ends the test when the session goes; do not wait for its event.
 		const auto t = sync_tests_.find(e.device_id);
-		if (t != sync_tests_.end() && t->second.running) {
+		if (t != sync_tests_.end() && (t->second.running || t->second.pending)) {
 			t->second.running = false;
+			t->second.pending = false;
 			t->second.ended = "display_offline";
 		}
 	}

@@ -17,6 +17,7 @@ constexpr int kSyncTestSeconds = 30;
 
 struct SyncTestStatus {
 	bool running = false;
+	bool pending = false; // a start was sent and the helper has not answered yet
 	int seconds = 0;     // length of the running test
 	std::string ended;   // why the last test ended ("done", "stopped", ...); empty if none yet
 	std::string refused; // why the last start was refused; empty if it was not

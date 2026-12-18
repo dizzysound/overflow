@@ -2148,6 +2148,9 @@ func (d *Daemon) SetTestFeed(target string, f airplay.TestFeed) error {
 	}
 	sink, audio := entry.sink, entry.audioCapture
 	d.mu.Unlock()
+	if f != nil && audio == nil {
+		return fmt.Errorf("audio is not available for %s, so the click cannot play", target)
+	}
 	if audio != nil {
 		audio.SetTestFeed(f)
 	}
