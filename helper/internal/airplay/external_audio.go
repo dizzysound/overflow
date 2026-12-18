@@ -243,6 +243,18 @@ type externalPCMReader struct {
 	refPos  int64 // the newest chunk's first position...
 	refPTS  time.Time
 	closed  bool
+	feed    TestFeed // when set, replaces each pushed chunk with test audio
+}
+
+// SetTestFeed makes this capture's audio come from f instead of the live
+// stream, until it is called again with nil. It does nothing for a capture that
+// is not fed by an ExternalAudioSource.
+func (ac *AudioCapture) SetTestFeed(f TestFeed) {
+	if r, ok := ac.pcmFrames.(*externalPCMReader); ok {
+		r.mu.Lock()
+		r.feed = f
+		r.mu.Unlock()
+	}
 }
 
 func newExternalPCMReader() *externalPCMReader {
@@ -259,6 +271,11 @@ func (r *externalPCMReader) push(pts time.Time, pos int64, pcm []byte) {
 	defer r.mu.Unlock()
 	if r.closed {
 		return
+	}
+	if r.feed != nil {
+		// pcm is shared with every other subscriber: edit a private copy.
+		pcm = append([]byte(nil), pcm...)
+		r.feed.Audio(pts, pcm)
 	}
 	if !r.have || pos != r.pos+int64(len(r.buf)/externalAudioBytesPerFrame) {
 		r.have = true

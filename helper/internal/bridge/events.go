@@ -27,7 +27,7 @@ func (w *eventWriter) ready() {
 		Event        string   `json:"event"`
 		Version      int      `json:"version"`
 		Capabilities []string `json:"capabilities"`
-	}{"ready", 1, []string{"live_lead"}})
+	}{"ready", 1, []string{"live_lead", "sync_test"}})
 }
 
 func (w *eventWriter) devices(ds []Device) {
@@ -85,4 +85,17 @@ func (w *eventWriter) delivery(s DeliverySummary) {
 		// Revision 1.5: audio RTP timeline discontinuities.
 		AudioJumps int `json:"audio_jumps"`
 	}{"delivery", s.DeviceID, s.Frames, s.P50Ms, s.P99Ms, s.Late, s.LeadMs, s.LeadTargetMs, s.LeadCeilingMs, s.AudioLost, s.AudioResent, s.AudioDropped, s.AudioJumps})
+}
+
+// test reports the state of a display's sync test (revision 1.6). state is
+// "running" (seconds is its length), "ended" or "refused"; reason says why for
+// the last two.
+func (w *eventWriter) test(deviceID, state, reason string, seconds int) {
+	w.emit(struct {
+		Event    string `json:"event"`
+		DeviceID string `json:"device_id"`
+		State    string `json:"state"`
+		Reason   string `json:"reason,omitempty"`
+		Seconds  int    `json:"seconds,omitempty"`
+	}{"test", deviceID, state, reason, seconds})
 }

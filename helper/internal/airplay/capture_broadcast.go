@@ -108,6 +108,10 @@ type BroadcastSink struct {
 	onResync       func()
 	droppedFrames  uint64
 
+	// feed, set with SetTestFeed, replaces every frame this sink is given with
+	// test media. Guarded by mu.
+	feed TestFeed
+
 	inputClosed   bool // the source ended; drain queue, then return EOF
 	closed        bool // explicitly removed; discard queue and return EOF
 	doneClosed    bool
@@ -490,6 +494,11 @@ func (s *BroadcastSink) enqueueFrame(frame VideoAccessUnit) error {
 	var resync func()
 
 	s.mu.Lock()
+	if s.feed != nil {
+		if au := s.feed.Video(frame.PTS); len(au) > 0 {
+			frame.AnnexB = au
+		}
+	}
 	if s.dropToKeyframe && s.waitingForIDR && !s.closed && !s.inputClosed {
 		if !externalAUHasIDR(frame.AnnexB) {
 			s.droppedFrames++
@@ -548,6 +557,26 @@ func (s *BroadcastSink) enqueueFrame(frame VideoAccessUnit) error {
 		dbg("[BROADCAST] sink backlog (%s): discarded %d queued frames; dropping until next IDR", s.label, episodeDiscarded)
 	}
 	return nil
+}
+
+// SetTestFeed makes this sink send f's test media in place of every live frame
+// (see TestFeed). nil ends the test: the sink drops live frames until the next
+// IDR, because the receiver last decoded a test picture, and asks for one.
+func (s *BroadcastSink) SetTestFeed(f TestFeed) {
+	var resync func()
+	s.mu.Lock()
+	ended := f == nil && s.feed != nil
+	s.feed = f
+	if ended && s.dropToKeyframe && !s.closed && !s.inputClosed {
+		s.discardFramesLocked()
+		s.waitingForIDR = true
+		s.waitingSince = time.Now()
+		resync = s.onResync
+	}
+	s.mu.Unlock()
+	if resync != nil {
+		resync()
+	}
 }
 
 // SetOnResync registers fn to run (outside the sink lock) each time this sink

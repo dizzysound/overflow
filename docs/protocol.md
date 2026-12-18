@@ -150,6 +150,29 @@ version 1; nothing the plugin sends changes. A 1.4 plugin ignores the new field.
   A timeline "restart" is a forward RTP jump on the same origin (receivers see no new stream), and frames dropped
   as stale also count, through the forward jump of the frame after them.
 
+## Revision 1.6
+
+Revision 1.6 adds the per-display sync test. `hello` and `ready` still carry version 1. A 1.5 helper
+ignores the two commands (logging them as unknown), and a 1.5 plugin ignores the event.
+
+- `ready` adds `"sync_test"` to `capabilities`. A plugin sends the commands below only to a helper that lists it.
+- `{"cmd":"test_start","device_id":"...","seconds":N}`: for `N` seconds (default 30, clamped to 5-120) the
+  helper sends that one live display a test picture in place of the live stream: 1920x1080 color bars that
+  flash white for 100 ms once a second, and audio that is silent except for a 10 ms, 1 kHz click at each flash
+  instant. The other displays keep the live stream. The test keeps the live frames' presentation times, so
+  the display's TV delay, relay and clock mapping apply unchanged, and the flash and the click are placed
+  by the same helper-clock instants (the flash starts up to one frame after the click). Only one display is
+  under test at a time: a second `test_start` ends the first with reason `replaced`. Live OBS video and audio
+  must be flowing, because the test replaces frames as they arrive. The picture needs the display to accept a
+  1920x1080 H.264 picture mid-session.
+- `{"cmd":"test_stop","device_id":"..."}` ends that display's test. When a test ends, the display drops live
+  frames until the next IDR and the helper asks for one (a `keyframe` event, reason `backlog`).
+- The `test` event, `{"event":"test","device_id":"...","state":"running","seconds":30}`, then
+  `{"event":"test","device_id":"...","state":"ended","reason":"done"}`. `reason` for `ended` is `done` (time
+  was up), `stopped`, `replaced` or `display_offline` (the display left the live state). A start the helper
+  refuses is `{"event":"test","device_id":"...","state":"refused","reason":"not_live"}`; the display is not
+  live, or its session could not take the test.
+
 ## Launch flags
 
 | Flag | Meaning |

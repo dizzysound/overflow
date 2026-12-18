@@ -33,6 +33,7 @@ target_sources(core-tests PRIVATE test_secret.cpp)
 target_sources(core-tests PRIVATE test_encoder_policy.cpp)
 target_sources(core-tests PRIVATE test_session_policy.cpp)
 target_sources(core-tests PRIVATE test_latency_policy.cpp)
+target_sources(core-tests PRIVATE test_sync_test.cpp)
 target_sources(core-tests PRIVATE test_keyframe_gate.cpp)
 target_sources(core-tests PRIVATE test_lead_policy.cpp)
 target_sources(core-tests PRIVATE test_live_lead.cpp)
@@ -61,6 +62,7 @@ if(AIRPLAY_UI_TESTS)
     ../src/ui/display-settings-dialog.cpp
     ../src/ui/global-settings-dialog.cpp
     ../src/ui/credential-dialog.cpp
+    ../src/ui/sync-test-dialog.cpp
     ../src/ui/add-display-dialog.cpp
   )
   target_include_directories(ui-tests PRIVATE ../src/ui)
@@ -82,6 +84,7 @@ if(AIRPLAY_SCREENSHOTS)
     ../src/ui/display-settings-dialog.cpp
     ../src/ui/global-settings-dialog.cpp
     ../src/ui/credential-dialog.cpp
+    ../src/ui/sync-test-dialog.cpp
     ../src/ui/add-display-dialog.cpp
   )
   target_include_directories(screenshots PRIVATE ../src/ui)

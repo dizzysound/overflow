@@ -5,6 +5,15 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Test this TV.** Right-click a display in the dock and choose "Test this TV..." to send that one
+  display a color-bar picture that flashes white once a second, with a click at each flash, so a
+  volunteer can check picture, sound and lip-sync before a service. The other displays keep the live
+  stream. The dialog shows the TV delay Overflow is using for that display and where to change it.
+  The test is off until you press Start test, and ends by itself after 30 seconds, when you press
+  Stop test, or when you close the dialog. Not yet checked on a live receiver.
+
 ## [0.3.0] - 2026-12-16
 
 Upgrade note: a receiver paired with an earlier version may ask for its PIN again once after the

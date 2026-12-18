@@ -5,6 +5,7 @@
 #include "airplay-dock.hpp"
 #include "credential-dialog.hpp"
 #include "display-settings-dialog.hpp"
+#include "sync-test-dialog.hpp"
 #include "global-settings-dialog.hpp"
 
 #include <doctest/doctest.h>
@@ -87,6 +88,22 @@ public:
 		calls.push_back("stop");
 	}
 	void restart_display(const std::string &id) override { calls.push_back("restart " + id); }
+	airplay::SyncTestStatus sync_status;
+	bool start_sync_test(const std::string &id) override
+	{
+		calls.push_back("test_start " + id);
+		sync_status.running = true;
+		sync_status.seconds = 30;
+		return true;
+	}
+	void stop_sync_test(const std::string &id) override
+	{
+		calls.push_back("test_stop " + id);
+		sync_status.running = false;
+		sync_status.ended = "stopped";
+	}
+	airplay::SyncTestStatus sync_test_status(const std::string &) const override { return sync_status; }
+	std::string sync_test_delay_text(const std::string &) const override { return "TV delay in use: 1200 ms."; }
 	void reconnect_display(const std::string &id) override { calls.push_back("reconnect " + id); }
 	void forget_display(const std::string &id) override { calls.push_back("forget " + id); }
 	void remove_display(const std::string &id) override { calls.push_back("remove " + id); }
@@ -781,4 +798,44 @@ TEST_CASE("labels use plain text and tooltips escape HTML payloads")
 	CHECK_FALSE(item->toolTip(0).contains(QStringLiteral("<script>")));
 	CHECK(item->toolTip(1).contains(QStringLiteral("&lt;b&gt;failed&lt;/b&gt;")));
 	CHECK(item->toolTip(2).contains(QStringLiteral("&lt;i&gt;muted&lt;/i&gt;")));
+}
+
+TEST_CASE("the display context menu offers Test this TV, and the dialog starts and stops one test")
+{
+	FakeBackend backend;
+	AirPlayDock dock(&backend);
+	QMenu *menu = dock.build_display_menu("L");
+	QAction *test = menu->findChild<QAction *>(QStringLiteral("syncTest"));
+	REQUIRE(test != nullptr);
+	delete menu;
+
+	// Nothing is sent until the operator presses Start test.
+	auto *dialog = new SyncTestDialog(backend, "L", "Lobby TV");
+	CHECK(backend.calls.empty());
+	auto *toggle = dialog->findChild<QPushButton *>(QStringLiteral("syncTestToggle"));
+	auto *delay = dialog->findChild<QLabel *>(QStringLiteral("syncTestDelay"));
+	auto *status = dialog->findChild<QLabel *>(QStringLiteral("syncTestStatus"));
+	REQUIRE(toggle != nullptr);
+	REQUIRE(delay != nullptr);
+	REQUIRE(status != nullptr);
+	CHECK(toggle->text() == QStringLiteral("Start test"));
+	CHECK(delay->text().contains(QStringLiteral("1200 ms")));
+
+	toggle->click();
+	REQUIRE(backend.calls.size() == 1);
+	CHECK(backend.calls[0] == "test_start L");
+	CHECK(toggle->text() == QStringLiteral("Stop test"));
+	CHECK(status->text().contains(QStringLiteral("30 seconds")));
+
+	toggle->click();
+	CHECK(backend.calls.back() == "test_stop L");
+	CHECK(toggle->text() == QStringLiteral("Start test"));
+	CHECK(status->text().contains(QStringLiteral("stopped")));
+
+	// Closing the dialog while a test runs ends it.
+	toggle->click();
+	backend.calls.clear();
+	delete dialog;
+	REQUIRE(backend.calls.size() == 1);
+	CHECK(backend.calls[0] == "test_stop L");
 }

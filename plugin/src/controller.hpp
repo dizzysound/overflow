@@ -77,6 +77,10 @@ public:
 	void remove_display(const std::string &device_id) override;
 	void forget_password(const std::string &device_id) override;
 	void answer_credential(const std::string &device_id, const std::string &value, bool remember) override;
+	bool start_sync_test(const std::string &device_id) override;
+	void stop_sync_test(const std::string &device_id) override;
+	airplay::SyncTestStatus sync_test_status(const std::string &device_id) const override;
+	std::string sync_test_delay_text(const std::string &device_id) const override;
 
 signals:
 	void rows_changed();

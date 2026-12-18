@@ -182,3 +182,23 @@ TEST_CASE("delivery event carries audio_jumps (revision 1.5), zero when absent")
 	const Event old = parse_event(R"({"event":"delivery","device_id":"AA:BB","frames":1,"lead_ms":95})");
 	CHECK(std::get<DeliveryEvent>(old).audio_jumps == 0);
 }
+
+TEST_CASE("test event")
+{
+	const Event e = parse_event(R"({"event":"test","device_id":"AA:BB","state":"running","seconds":30})");
+	REQUIRE(std::holds_alternative<TestEvent>(e));
+	const TestEvent &t = std::get<TestEvent>(e);
+	CHECK(t.device_id == "AA:BB");
+	CHECK(t.state == "running");
+	CHECK(t.seconds == 30);
+
+	const Event ended = parse_event(R"({"event":"test","device_id":"AA:BB","state":"ended","reason":"done"})");
+	REQUIRE(std::holds_alternative<TestEvent>(ended));
+	CHECK(std::get<TestEvent>(ended).reason == "done");
+}
+
+TEST_CASE("a test event without a device or a state is unknown")
+{
+	CHECK(std::holds_alternative<UnknownEvent>(parse_event(R"({"event":"test","state":"running"})")));
+	CHECK(std::holds_alternative<UnknownEvent>(parse_event(R"({"event":"test","device_id":"AA:BB"})")));
+}

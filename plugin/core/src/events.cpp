@@ -128,6 +128,17 @@ Event parse_event(const std::string &line)
 		return ev;
 	}
 
+	if (name == "test") {
+		TestEvent ev;
+		ev.device_id = str_field(j, "device_id");
+		ev.state = str_field(j, "state");
+		if (ev.device_id.empty() || ev.state.empty())
+			return UnknownEvent{line};
+		ev.reason = str_field(j, "reason");
+		ev.seconds = int_field(j, "seconds");
+		return ev;
+	}
+
 	if (name == "delivery") {
 		DeliveryEvent ev;
 		ev.device_id = str_field(j, "device_id");
