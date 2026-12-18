@@ -70,22 +70,22 @@ files you copied from the zip's `bin\64bit\` out of `obs-plugins\64bit\`, and th
 
 ### macOS
 
-The package is universal (Apple silicon and Intel). It is ad-hoc signed but not notarized, so
-macOS asks before running it the first time.
+The package is universal (Apple silicon and Intel). The `.zip` holds a plug-in signed with a
+Developer ID and notarized by Apple, so macOS opens it without a warning. The `.pkg` is not signed,
+so macOS asks before running it the first time.
 
 1. Close OBS.
-2. Open `obs-overflow-<version>-macos-universal.pkg`. When macOS says it can't verify it, open
+2. Unzip `obs-overflow-<version>-macos-universal.zip` and move the bundle into place, for your user
+   only:
+
+   ```bash
+   mv obs-overflow.plugin ~/Library/Application\ Support/obs-studio/plugins/
+   ```
+
+   Or open `obs-overflow-<version>-macos-universal.pkg`. When macOS says it can't verify it, open
    **System Settings > Privacy & Security**, click **Open Anyway**, and run the installer. It
    installs for your user only, into `~/Library/Application Support/obs-studio/plugins/`, the folder
    OBS searches for plugins.
-
-   Or, for your user only: unzip `obs-overflow-<version>-macos-universal.zip`, clear the download
-   quarantine, and move the bundle into place:
-
-   ```bash
-   xattr -dr com.apple.quarantine obs-overflow.plugin
-   mv obs-overflow.plugin ~/Library/Application\ Support/obs-studio/plugins/
-   ```
 
 3. Start OBS. Open **Docks > Overflow**. If macOS asks whether OBS may find devices on your local
    network, allow it; without it no receivers are found.
