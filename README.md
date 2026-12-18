@@ -66,12 +66,14 @@ OBS 28 and later).
 
 Every request answers `success` (true or false), `error` (when false), `running`, `blanked` and
 `displays` (each with `id`, `name`, `location`, `enabled` and `state`). A request that fails changes
-nothing. A display name that two displays share is refused; use the device id.
+nothing and still answers with the current state. A request that changes something answers `accepted`
+at once; read `status` for the result, which the dock also shows. A display name that two displays share is refused; use the device id.
 
 **What Blank does.** The helper has no pause command, so Blank stops sending to every TV, the same
-as Stop. The TVs go back to their own screen and each connection ends. Restore starts again and the
-TVs reconnect and pair from the saved pairing, with no new code. Reconnecting takes the usual
-connect time. Restore starts Overflow only if Blank stopped it, so a Restore after a manual Stop
+as Stop. The TVs go back to their own screen. A display set to stay connected, or still inside its
+idle timeout, keeps its connection as the connection settings say; the other connections end, and
+Restore starts again and those TVs reconnect and pair from the saved pairing, with no new code.
+Reconnecting takes the usual connect time. Restore starts Overflow only if Blank stopped it, so a Restore after a manual Stop
 does nothing. Start and Stop forget a pending Restore.
 
 **Stream Deck.** Use a "Hotkey" action bound to the Overflow hotkey, or any tool that can send the

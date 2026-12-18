@@ -252,6 +252,7 @@ DisplayRow DisplayListModel::make_row(const std::string &device_id, const Displa
 		row.ip = dev->second.ip;
 	}
 	if (display) {
+		row.saved = true;
 		row.location = display->location;
 		row.enabled = display->enabled;
 		row.manual = !display->manual_ip.empty();

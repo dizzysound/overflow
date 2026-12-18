@@ -29,6 +29,7 @@ struct DisplayRow {
 	std::string ip;
 	bool enabled = false;
 	bool discovered = false;
+	bool saved = false; // has an entry in the settings (not only seen on the network)
 	bool manual = false;
 	std::string state; // protocol state name; empty when the helper has not reported one
 	Light light = Light::Gray;

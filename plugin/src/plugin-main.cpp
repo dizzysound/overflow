@@ -135,6 +135,11 @@ bool obs_module_load(void)
 	g_remote = new RemoteGlue(*g_controller, config_path("hotkeys.json"), g_controller);
 	QObject::connect(g_controller, &Controller::rows_changed, g_remote, [] { g_remote->sync_display_hotkeys(); },
 			 Qt::QueuedConnection);
+	// Direct: runs inside the Start or Stop call, so RemoteControl can tell its own calls apart.
+	QObject::connect(g_controller, &Controller::output_requested, g_remote,
+			 [] { g_remote->note_external_output_change(); });
+	QObject::connect(g_controller, &Controller::status_changed, g_remote, [] { g_remote->refresh_snapshot(); },
+			 Qt::QueuedConnection);
 
 	obs_frontend_add_event_callback(on_frontend_event, nullptr);
 	obs_log(LOG_INFO, "plugin loaded (version %s)", PLUGIN_VERSION);

@@ -17,15 +17,6 @@ std::string lower(std::string s)
 	return s;
 }
 
-RemoteResult fail(const std::string &error)
-{
-	RemoteResult r;
-	r.ok = false;
-	r.error = error;
-	r.json = nlohmann::json{{"success", false}, {"error", error}}.dump();
-	return r;
-}
-
 } // namespace
 
 RemoteResult RemoteControl::state_result(bool ok, const std::string &error) const
@@ -61,7 +52,9 @@ RemoteResult RemoteControl::blank()
 {
 	if (backend_.running()) {
 		blanked_ = true;
+		acting_ = true;
 		backend_.user_stop();
+		acting_ = false;
 	}
 	return state_result(true);
 }
@@ -70,7 +63,9 @@ RemoteResult RemoteControl::restore()
 {
 	if (blanked_) {
 		blanked_ = false;
+		acting_ = true;
 		backend_.user_start();
+		acting_ = false;
 	}
 	return state_result(true);
 }
@@ -83,21 +78,25 @@ RemoteResult RemoteControl::toggle_blank()
 RemoteResult RemoteControl::start_all()
 {
 	blanked_ = false;
+	acting_ = true;
 	backend_.user_start();
+	acting_ = false;
 	return state_result(true);
 }
 
 RemoteResult RemoteControl::stop_all()
 {
 	blanked_ = false;
+	acting_ = true;
 	backend_.user_stop();
+	acting_ = false;
 	return state_result(true);
 }
 
 RemoteResult RemoteControl::set_display(const std::string &display, bool enabled)
 {
 	if (display.empty())
-		return fail("missing display");
+		return reject("missing display");
 	const std::string want = lower(display);
 	const std::vector<DisplayRow> rows = backend_.rows();
 	const DisplayRow *found = nullptr;
@@ -114,10 +113,10 @@ RemoteResult RemoteControl::set_display(const std::string &display, bool enabled
 			}
 		}
 		if (matches > 1)
-			return fail("more than one display is named \"" + display + "\"; use its id");
+			return reject("more than one display is named \"" + display + "\"; use its id");
 	}
 	if (!found)
-		return fail("no display \"" + display + "\"");
+		return reject("no display \"" + display + "\"");
 	backend_.set_display_enabled(found->device_id, enabled);
 	return state_result(true);
 }
@@ -125,18 +124,25 @@ RemoteResult RemoteControl::set_display(const std::string &display, bool enabled
 RemoteResult RemoteControl::set_location(const std::string &location, bool enabled)
 {
 	if (location.empty())
-		return fail("missing location");
+		return reject("missing location");
 	const std::string want = lower(location);
-	bool any = false;
-	std::string exact;
+	std::vector<std::string> spellings; // distinct spellings that match, ignoring case
+	bool exact_found = false;
 	for (const DisplayRow &row : backend_.rows()) {
-		if (lower(row.location) == want) {
-			any = true;
-			exact = row.location;
-		}
+		if (row.location == location)
+			exact_found = true;
+		if (lower(row.location) == want &&
+		    std::find(spellings.begin(), spellings.end(), row.location) == spellings.end())
+			spellings.push_back(row.location);
 	}
-	if (!any)
-		return fail("no location \"" + location + "\"");
+	std::string exact = location;
+	if (!exact_found) {
+		if (spellings.empty())
+			return reject("no location \"" + location + "\"");
+		if (spellings.size() > 1)
+			return reject("more than one location matches \"" + location + "\"; use the exact spelling");
+		exact = spellings.front();
+	}
 	backend_.set_location_enabled(exact, enabled);
 	return state_result(true);
 }
@@ -147,7 +153,7 @@ RemoteResult RemoteControl::handle(const std::string &type, const std::string &r
 	if (!request_json.empty()) {
 		req = nlohmann::json::parse(request_json, nullptr, false);
 		if (req.is_discarded() || !(req.is_object() || req.is_null()))
-			return fail("request data is not a JSON object");
+			return reject("request data is not a JSON object");
 		if (req.is_null())
 			req = nlohmann::json::object();
 	}
@@ -171,7 +177,7 @@ RemoteResult RemoteControl::handle(const std::string &type, const std::string &r
 		return set_display(text("display"), type == "display_on");
 	if (type == "location_on" || type == "location_off")
 		return set_location(text("location"), type == "location_on");
-	return fail("unknown request \"" + type + "\"");
+	return reject("unknown request \"" + type + "\"");
 }
 
 } // namespace airplay

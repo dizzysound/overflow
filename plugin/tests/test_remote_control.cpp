@@ -218,3 +218,62 @@ TEST_CASE("handle rejects bad requests without touching anything")
 	CHECK(b.calls.empty());
 	CHECK(body(rc.handle("explode", ""))["error"] == "unknown request \"explode\"");
 }
+
+TEST_CASE("a Start or Stop from outside forgets a pending restore")
+{
+	FakeBackend b;
+	b.running_ = true;
+	RemoteControl rc(b);
+	rc.blank();
+	CHECK(rc.blanked());
+	b.running_ = false;
+	rc.note_external_output_change(); // the operator clicked Stop in the dock
+	CHECK_FALSE(rc.blanked());
+	b.calls.clear();
+	rc.restore();
+	CHECK(b.calls.empty());
+}
+
+TEST_CASE("the handler's own start and stop do not count as outside changes")
+{
+	struct Reporting : FakeBackend {
+		RemoteControl *rc = nullptr;
+		void user_stop() override
+		{
+			FakeBackend::user_stop();
+			rc->note_external_output_change(); // the controller reports every stop
+		}
+	} b;
+	b.running_ = true;
+	RemoteControl rc(b);
+	b.rc = &rc;
+	rc.blank();
+	CHECK(rc.blanked());
+}
+
+TEST_CASE("locations match the exact spelling first and refuse an ambiguous match")
+{
+	FakeBackend b;
+	b.rows_[0].location = "Lobby";
+	b.rows_[1].location = "lobby";
+	RemoteControl rc(b);
+	auto r = rc.set_location("Lobby", false);
+	CHECK(r.ok);
+	CHECK(b.calls.back() == "loc-off Lobby");
+	b.calls.clear();
+	r = rc.set_location("LOBBY", false);
+	CHECK_FALSE(r.ok);
+	CHECK(b.calls.empty());
+}
+
+TEST_CASE("a rejected request still carries the state fields")
+{
+	FakeBackend b;
+	RemoteControl rc(b);
+	const auto j = body(rc.set_display("nope", true));
+	CHECK(j["success"] == false);
+	CHECK(j.contains("error"));
+	CHECK(j.contains("running"));
+	CHECK(j.contains("blanked"));
+	CHECK(j["displays"].size() == 3);
+}

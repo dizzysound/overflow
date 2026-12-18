@@ -58,12 +58,22 @@ public:
 	// display and location requests read {"display": ...} / {"location": ...}.
 	RemoteResult handle(const std::string &type, const std::string &request_json);
 
+	// The output was started or stopped by something other than this class
+	// (the dock). A pending Restore is forgotten: the operator chose the state.
+	void note_external_output_change()
+	{
+		if (!acting_)
+			blanked_ = false;
+	}
+
 	bool blanked() const { return blanked_; }
 
 private:
 	RemoteResult state_result(bool ok, const std::string &error = std::string()) const;
 	RemoteBackend &backend_;
+	RemoteResult reject(const std::string &error) const { return state_result(false, error); }
 	bool blanked_ = false;
+	bool acting_ = false; // inside one of our own start or stop calls
 };
 
 } // namespace airplay

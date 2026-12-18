@@ -14,6 +14,7 @@
 
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 
 class RemoteGlue : public QObject {
@@ -33,8 +34,22 @@ public:
 	// when the plugin unloads.
 	void save_bindings();
 
+	// Rebuilds the status the websocket thread serves. UI thread.
+	void refresh_snapshot();
+	// The dock started or stopped the output: forget a pending Restore.
+	void note_external_output_change() { control_->note_external_output_change(); }
+
 	// Runs on the UI thread; used by the hotkeys and the websocket callbacks.
 	airplay::RemoteResult run(const std::string &type, const std::string &request_json);
+
+	// What a websocket worker may touch. The workers never wait for the UI
+	// thread (obs-websocket stops its workers from the UI thread), so they read
+	// the last status and queue actions. glue is cleared when the plugin unloads.
+	struct Shared {
+		std::mutex m;
+		RemoteGlue *glue = nullptr;
+		std::string snapshot;
+	};
 
 private:
 	struct Hotkey {
@@ -47,6 +62,7 @@ private:
 			const std::string &request_json);
 	void remove_hotkey(const std::string &key);
 
+	std::shared_ptr<Shared> shared_ = std::make_shared<Shared>();
 	class Adapter;
 	std::unique_ptr<Adapter> adapter_;
 	std::unique_ptr<airplay::RemoteControl> control_;

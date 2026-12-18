@@ -17,23 +17,12 @@
 #include <nlohmann/json.hpp>
 
 #include <QMetaObject>
-#include <QThread>
 
 #include <set>
 
 namespace {
 
 constexpr const char *kVendor = "overflow";
-
-// Runs fn on the Qt UI thread and waits for it, or runs it at once when this
-// already is the UI thread. The websocket thread blocks here briefly.
-template<typename F> void on_ui_thread(QObject *context, F fn)
-{
-	if (QThread::currentThread() == context->thread())
-		fn();
-	else
-		QMetaObject::invokeMethod(context, fn, Qt::BlockingQueuedConnection);
-}
 
 void on_frontend_save(obs_data_t *, bool saving, void *p)
 {
@@ -74,13 +63,18 @@ RemoteGlue::RemoteGlue(DockBackend &backend, std::string bindings_file, QObject 
 	add_hotkey("start", "Overflow: start all", "start", "");
 	add_hotkey("stop", "Overflow: stop all", "stop", "");
 
-	obs_frontend_add_save_callback(
-		on_frontend_save,
-		this);
+	obs_frontend_add_save_callback(on_frontend_save, this);
+	shared_->glue = this;
+	refresh_snapshot();
 }
 
 RemoteGlue::~RemoteGlue()
 {
+	{
+		// Vendor callbacks still registered with obs-websocket see no glue from now on.
+		std::lock_guard<std::mutex> lock(shared_->m);
+		shared_->glue = nullptr;
+	}
 	obs_frontend_remove_save_callback(
 		on_frontend_save,
 		this);
@@ -96,7 +90,15 @@ airplay::RemoteResult RemoteGlue::run(const std::string &type, const std::string
 	airplay::RemoteResult r = control_->handle(type, request_json);
 	if (!r.ok)
 		obs_log(LOG_WARNING, "remote request %s failed: %s", type.c_str(), r.error.c_str());
+	refresh_snapshot();
 	return r;
+}
+
+void RemoteGlue::refresh_snapshot()
+{
+	const std::string json = control_->status().json;
+	std::lock_guard<std::mutex> lock(shared_->m);
+	shared_->snapshot = json;
 }
 
 void RemoteGlue::add_hotkey(const std::string &key, const std::string &label, const std::string &type,
@@ -143,6 +145,8 @@ void RemoteGlue::sync_display_hotkeys()
 {
 	std::set<std::string> want;
 	for (const airplay::DisplayRow &row : adapter_->rows()) {
+		if (!row.saved) // a discovered TV gets its hotkeys once it is saved
+			continue;
 		const std::string name = row.display_name.empty() ? row.device_id : row.display_name;
 		const nlohmann::json req = {{"display", row.device_id}};
 		for (bool on : {true, false}) {
@@ -158,6 +162,7 @@ void RemoteGlue::sync_display_hotkeys()
 			gone.push_back(kv.first);
 	for (const std::string &key : gone)
 		remove_hotkey(key);
+	refresh_snapshot();
 }
 
 void RemoteGlue::save_bindings()
@@ -179,23 +184,49 @@ void RemoteGlue::register_vendor()
 	}
 	static const char *const kTypes[] = {"status",     "blank",       "restore",    "toggle_blank", "start",
 					     "stop",       "display_on",  "display_off", "location_on",  "location_off"};
+	struct Entry {
+		std::shared_ptr<Shared> shared;
+		std::string type;
+	};
 	for (const char *type : kTypes) {
-		// The type name is the request name; priv_data is a pair that lives for the whole run.
-		auto *entry = new std::pair<RemoteGlue *, std::string>(this, type);
+		// Lives until OBS exits; obs-websocket keeps the pointer.
+		auto *entry = new Entry{shared_, type};
 		obs_websocket_vendor_register_request(
 			vendor, type,
 			[](obs_data_t *request, obs_data_t *response, void *priv) {
-				auto *e = static_cast<std::pair<RemoteGlue *, std::string> *>(priv);
+				auto *e = static_cast<Entry *>(priv);
 				const char *json = request ? obs_data_get_json(request) : "";
 				const std::string req = json ? json : "";
-				airplay::RemoteResult result;
-				on_ui_thread(e->first, [&] { result = e->first->run(e->second, req); });
-				obs_data_t *parsed = obs_data_create_from_json(result.json.c_str());
+				std::string body;
+				bool ok = true;
+				bool accepted = false;
+				{
+					// Never wait for the UI thread here: see Shared.
+					std::lock_guard<std::mutex> lock(e->shared->m);
+					if (!e->shared->glue) {
+						ok = false;
+					} else {
+						body = e->shared->snapshot;
+						if (e->type != "status") {
+							RemoteGlue *g = e->shared->glue;
+							const std::string type = e->type;
+							QMetaObject::invokeMethod(
+								g, [g, type, req] { g->run(type, req); },
+								Qt::QueuedConnection);
+							accepted = true;
+						}
+					}
+				}
+				obs_data_t *parsed = obs_data_create_from_json(body.c_str());
 				if (parsed) {
 					obs_data_apply(response, parsed);
 					obs_data_release(parsed);
 				}
-				obs_data_set_bool(response, "success", result.ok);
+				obs_data_set_bool(response, "success", ok);
+				if (!ok)
+					obs_data_set_string(response, "error", "Overflow is not running");
+				if (accepted)
+					obs_data_set_bool(response, "accepted", true);
 			},
 			entry);
 	}

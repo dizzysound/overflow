@@ -80,6 +80,8 @@ public:
 
 signals:
 	void rows_changed();
+	// Start or Stop was asked for, by the dock or by a remote request.
+	void output_requested();
 	void status_changed();
 	void credential_requested(QString device_id, QString display_name, QString kind, bool retry);
 
