@@ -21,6 +21,11 @@ public:
 	virtual const airplay::Settings &settings() const = 0;
 	virtual bool running() const = 0;
 	virtual std::string status_text() const = 0;
+	// "2 of 3 displays live"; empty when the output is stopped.
+	virtual std::string count_text() const = 0;
+	// One line per display that dropped (with the reason) or is reconnecting;
+	// empty when all is well.
+	virtual std::string drop_banner() const = 0;
 	virtual std::vector<std::string> available_encoders() const = 0;
 	// OBS's scene names in the current scene collection, in OBS's order.
 	virtual std::vector<std::string> scene_names() const = 0;
