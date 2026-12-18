@@ -152,10 +152,11 @@ Print this page. Do the checks in order.
 
 ### Sound and picture out of sync
 
-- [ ] Is the TV in step with itself but not with the room speakers? **Automatic (recommended)**
-      cannot hear the room. Set a fixed **Sound and picture delay** for that TV by hand.
-- [ ] Open the settings of that TV and click **Advanced**. Set **Sound and picture delay** back to
-      **Automatic (recommended)**.
+- [ ] Is the TV in step with itself (its own sound and picture agree) but not with the room
+      speakers? **Automatic (recommended)** cannot hear the room. Set a fixed **Sound and picture
+      delay** for that TV by hand. Keep it, and skip the next step.
+- [ ] Are the TV's own sound and picture out of step? Open the settings of that TV and click
+      **Advanced**. Set **Sound and picture delay** back to **Automatic (recommended)**.
 - [ ] Is the TV on Wi-Fi? In the same **Advanced** area, turn on **This TV is on Wi-Fi (ride out short dropouts)**. A cable is better.
 - [ ] Click the TV with the right mouse button and choose **Reconnect**.
 - [ ] Still wrong: open **Settings...**, open **Advanced**, and set **Clock matching** to **Simple
