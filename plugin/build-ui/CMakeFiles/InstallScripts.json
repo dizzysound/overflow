@@ -1,8 +1,0 @@
-{
-	"InstallScripts" : 
-	[
-		"/Users/chrisgillespie/Developer/overflow-gil11553/plugin/build-ui/cmake_install.cmake",
-		"/Users/chrisgillespie/Developer/overflow-gil11553/plugin/build-ui/core/cmake_install.cmake"
-	],
-	"Parallel" : false
-}

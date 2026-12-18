@@ -115,3 +115,29 @@ TEST_CASE("DropTracker: a missing status still gives a reason")
 	t.update({r}, true);
 	CHECK(t.banner_text() == "Lobby stopped getting the stream: no status from the helper");
 }
+
+TEST_CASE("DropTracker: a notice survives a live row that arrives before the restart")
+{
+	DropTracker t;
+	t.update({row("a", "Lobby", "live")}, true);
+	t.note_planned_reconnect("a", "Lobby", "raising TV delay to 440 ms");
+	CHECK(t.update({row("a", "Lobby", "live")}, true).empty());
+	CHECK(t.update({row("a", "Lobby", "connecting")}, true).empty());
+	CHECK(t.dropped().empty());
+	CHECK(t.banner_text() == "Lobby is reconnecting: raising TV delay to 440 ms");
+	CHECK(t.update({row("a", "Lobby", "live")}, true).empty());
+	CHECK(t.banner_text().empty());
+}
+
+TEST_CASE("DropTracker: a reconnect that never finishes becomes a drop")
+{
+	DropTracker t;
+	const auto t0 = DropClock::now();
+	t.update({row("a", "Lobby", "live")}, true, t0);
+	t.note_planned_reconnect("a", "Lobby", "raising TV delay", t0);
+	CHECK(t.update({row("a", "Lobby", "connecting")}, true, t0 + std::chrono::seconds(10)).empty());
+	CHECK(t.banner_text() == "Lobby is reconnecting: raising TV delay");
+	const auto late = t.update({row("a", "Lobby", "connecting")}, true, t0 + kPlannedReconnectLimit + std::chrono::seconds(1));
+	CHECK(late.size() == 1);
+	CHECK(t.dropped().size() == 1);
+}

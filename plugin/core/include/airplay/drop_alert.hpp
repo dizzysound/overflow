@@ -8,12 +8,17 @@
 
 #include "airplay/viewmodel.hpp"
 
+#include <chrono>
 #include <map>
 #include <set>
 #include <string>
 #include <vector>
 
 namespace airplay {
+
+using DropClock = std::chrono::steady_clock;
+// A planned reconnect that is not live again after this long counts as a drop.
+constexpr std::chrono::seconds kPlannedReconnectLimit{60};
 
 struct DroppedDisplay {
 	std::string device_id;
@@ -26,12 +31,14 @@ public:
 	// Rows as the dock shows them (after scene skips). `running` is the
 	// output state: a stopped output has no live displays and no drops.
 	// Returns the displays that dropped on this call (for a notification).
-	std::vector<DroppedDisplay> update(const std::vector<DisplayRow> &rows, bool running);
+	std::vector<DroppedDisplay> update(const std::vector<DisplayRow> &rows, bool running,
+					   DropClock::time_point now = DropClock::now());
 
 	// CeilingGuard (or another planned restart) is reconnecting this display.
 	// It reads as a short notice, not a drop, until it is live again.
 	void note_planned_reconnect(const std::string &device_id, const std::string &display_name,
-				    const std::string &detail);
+				    const std::string &detail,
+				    DropClock::time_point now = DropClock::now());
 
 	// Displays that dropped and are not live again yet.
 	const std::vector<DroppedDisplay> &dropped() const { return dropped_; }
@@ -50,7 +57,12 @@ private:
 	std::set<std::string> was_live_;
 	std::vector<DroppedDisplay> dropped_;
 	std::vector<DroppedDisplay> reconnecting_;
-	std::map<std::string, DroppedDisplay> planned_; // waiting for the display to come back
+	struct Planned {
+		DroppedDisplay display;
+		DropClock::time_point since;
+		bool left_live = false; // seen not live since the note
+	};
+	std::map<std::string, Planned> planned_; // waiting for the display to come back
 	int live_ = 0;
 	int total_ = 0;
 	bool running_ = false;

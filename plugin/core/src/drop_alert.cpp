@@ -22,7 +22,8 @@ std::string reason_for(const DisplayRow &row)
 
 } // namespace
 
-std::vector<DroppedDisplay> DropTracker::update(const std::vector<DisplayRow> &rows, bool running)
+std::vector<DroppedDisplay> DropTracker::update(const std::vector<DisplayRow> &rows, bool running,
+					       DropClock::time_point now)
 {
 	std::vector<DroppedDisplay> fresh;
 	running_ = running;
@@ -46,16 +47,24 @@ std::vector<DroppedDisplay> DropTracker::update(const std::vector<DisplayRow> &r
 			}
 			++total_;
 			const bool live = row.state == "live"; // a ceiling warning turns the light yellow, not the state
+			auto planned = planned_.find(row.device_id);
 			if (live) {
 				++live_;
 				was_live_.insert(row.device_id);
-				planned_.erase(row.device_id);
+				// Still live right after the note: the restart has not begun. Keep the
+				// notice until the row has left live and come back.
+				if (planned != planned_.end() &&
+				    (planned->second.left_live || now - planned->second.since > kPlannedReconnectLimit))
+					planned_.erase(planned);
 				continue;
 			}
-			const auto planned = planned_.find(row.device_id);
 			if (planned != planned_.end()) {
-				reconnecting.push_back(planned->second);
-				continue;
+				planned->second.left_live = true;
+				if (now - planned->second.since <= kPlannedReconnectLimit) {
+					reconnecting.push_back(planned->second.display);
+					continue;
+				}
+				planned_.erase(planned); // the reconnect never finished: now a drop
 			}
 			if (was_live_.count(row.device_id) == 0)
 				continue; // never came up this run: still connecting or waiting for a code
@@ -79,9 +88,9 @@ std::vector<DroppedDisplay> DropTracker::update(const std::vector<DisplayRow> &r
 }
 
 void DropTracker::note_planned_reconnect(const std::string &device_id, const std::string &display_name,
-					 const std::string &detail)
+					 const std::string &detail, DropClock::time_point now)
 {
-	planned_[device_id] = DroppedDisplay{device_id, display_name, detail};
+	planned_[device_id] = Planned{DroppedDisplay{device_id, display_name, detail}, now, false};
 }
 
 std::string DropTracker::count_text() const
