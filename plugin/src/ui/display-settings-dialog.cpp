@@ -18,6 +18,8 @@
 #include <QListWidget>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QToolButton>
+#include <QWidget>
 #include <QVBoxLayout>
 
 using airplay::IdlePolicy;
@@ -92,23 +94,26 @@ DisplaySettingsDialog::DisplaySettingsDialog(const airplay::DisplaySettings &dis
 	volume_note->setWordWrap(true);
 	form->addRow(volume_note);
 
+	// Expert items sit in a collapsed "Advanced" group. Nothing is removed:
+	// the widgets are still created and read in result_settings().
+	auto *adv_form = new QFormLayout;
 	ip_ = new QLineEdit(QString::fromStdString(display.manual_ip));
 	ip_->setObjectName(QStringLiteral("ip"));
 	ip_->setPlaceholderText(QStringLiteral("Found automatically"));
 	port_ = new QSpinBox;
 	port_->setObjectName(QStringLiteral("port"));
 	port_->setRange(0, 65535);
-	port_->setSpecialValueText(QStringLiteral("7000 (default)"));
+	port_->setSpecialValueText(QStringLiteral("Standard (7000)"));
 	port_->setValue(display.manual_port);
-	form->addRow(QStringLiteral("Manual IP address"), ip_);
-	form->addRow(QStringLiteral("Port"), port_);
+	adv_form->addRow(QStringLiteral("TV address (only if it is not found)"), ip_);
+	adv_form->addRow(QStringLiteral("TV port"), port_);
 
-	wifi_tolerant_ = new QCheckBox(QStringLiteral("Wi-Fi display: tolerate brief network stalls"));
+	wifi_tolerant_ = new QCheckBox(QStringLiteral("This TV is on Wi-Fi (ride out short dropouts)"));
 	wifi_tolerant_->setObjectName(QStringLiteral("wifiTolerant"));
 	wifi_tolerant_->setChecked(display.wifi_tolerant);
 	wifi_tolerant_->setToolTip(QStringLiteral(
-		"Adds 50 ms to this display's TV delay so brief Wi-Fi hiccups do not freeze the picture. Leave off for wired displays."));
-	form->addRow(wifi_tolerant_);
+		"Adds a little extra buffering so short Wi-Fi hiccups do not freeze the picture. The picture and sound arrive 0.05 seconds later. Leave off for a TV on a network cable."));
+	adv_form->addRow(wifi_tolerant_);
 
 	tv_delay_ = new QSpinBox;
 	tv_delay_->setObjectName(QStringLiteral("tvDelay"));
@@ -117,44 +122,43 @@ DisplaySettingsDialog::DisplaySettingsDialog(const airplay::DisplaySettings &dis
 	tv_delay_->setRange(airplay::kLeadFloorMs - 5, airplay::kLeadCeilingMs);
 	tv_delay_->setSingleStep(5);
 	tv_delay_->setSuffix(QStringLiteral(" ms"));
-	tv_delay_->setSpecialValueText(QStringLiteral("Auto (measured)"));
+	tv_delay_->setSpecialValueText(QStringLiteral("Automatic (recommended)"));
 	tv_delay_->setValue(display.latency_ms == 0 ? tv_delay_->minimum()
 						     : std::clamp(display.latency_ms, airplay::kLeadFloorMs,
 								  airplay::kLeadCeilingMs));
 	tv_delay_->setToolTip(QStringLiteral(
-		"How far ahead of presentation this TV's picture and sound are sent. Auto measures OBS audio and video "
-		"and adds a margin (more for Wi-Fi displays). The TV's own picture processing adds to this. "
-		"The smallest fixed delay is 40 ms. Too small a delay makes the sound break up: lower it in steps "
-		"while listening, and watch the audio loss shown in the dock."));
-	form->addRow(QStringLiteral("TV delay"), tv_delay_);
+		"How long to hold the picture and sound back so they stay together. Automatic works this out from OBS "
+		"and is right for most TVs (a little more for Wi-Fi). If a fixed delay is too small, the sound crackles "
+		"or drops out. The smallest fixed value is 40 ms."));
+	adv_form->addRow(QStringLiteral("Sound and picture delay"), tv_delay_);
 
 	lead_mode_ = new QComboBox;
 	lead_mode_->setObjectName(QStringLiteral("leadMode"));
-	lead_mode_->addItem(QStringLiteral("Raise only during a service"), QString());
-	lead_mode_->addItem(QStringLiteral("Dynamic: also lower while clean"), QStringLiteral("dynamic"));
+	lead_mode_->addItem(QStringLiteral("Only add delay when needed"), QString());
+	lead_mode_->addItem(QStringLiteral("Add and remove delay as needed"), QStringLiteral("dynamic"));
 	lead_mode_->setCurrentIndex(std::max(0, lead_mode_->findData(QString::fromStdString(display.lead_mode))));
-	lead_mode_->setToolTip(QStringLiteral("How Auto changes this TV's delay during a service, without reconnecting"));
+	lead_mode_->setToolTip(QStringLiteral("What Automatic does when the sound starts to break up during a service. It never reconnects the TV."));
 	const auto sync_mode = [this] { lead_mode_->setEnabled(tv_delay_->value() == tv_delay_->minimum()); };
 	connect(tv_delay_, qOverload<int>(&QSpinBox::valueChanged), this, sync_mode);
 	sync_mode();
-	form->addRow(QStringLiteral("Auto TV delay"), lead_mode_);
+	adv_form->addRow(QStringLiteral("Automatic delay style"), lead_mode_);
 
 	audio_format_ = new QComboBox;
 	audio_format_->setObjectName(QStringLiteral("audioFormat"));
-	audio_format_->addItem(QStringLiteral("Auto (what the TV advertises)"), QString());
-	audio_format_->addItem(QStringLiteral("ALAC (lossless)"), QStringLiteral("alac"));
-	audio_format_->addItem(QStringLiteral("AAC-ELD"), QStringLiteral("aac-eld"));
+	audio_format_->addItem(QStringLiteral("Automatic (recommended)"), QString());
+	audio_format_->addItem(QStringLiteral("Best quality (ALAC)"), QStringLiteral("alac"));
+	audio_format_->addItem(QStringLiteral("Small and fast (AAC-ELD)"), QStringLiteral("aac-eld"));
 	audio_format_->setCurrentIndex(std::max(0, audio_format_->findData(QString::fromStdString(display.audio_format))));
 	audio_format_->setToolTip(QStringLiteral(
-		"Leave on Auto. Forcing a format the TV does not list is a listening test: if the TV cannot decode it, "
-		"its sound is noise or silent, or the session drops. Takes effect when the display reconnects."));
-	form->addRow(QStringLiteral("Audio format"), audio_format_);
+		"Leave on Automatic. If you pick a format the TV does not support, you may hear noise or nothing, or the "
+		"connection may drop. Takes effect the next time the TV connects."));
+	adv_form->addRow(QStringLiteral("Sound format"), audio_format_);
 
 	idle_ = new QComboBox;
 	idle_->setObjectName(QStringLiteral("idle"));
 	idle_->addItem(QStringLiteral("Stay connected"), static_cast<int>(IdlePolicy::StayConnected));
 	idle_->addItem(QStringLiteral("Disconnect after minutes idle"), static_cast<int>(IdlePolicy::DisconnectAfterIdle));
-	idle_->addItem(QStringLiteral("Disconnect when AirPlay stops"),
+	idle_->addItem(QStringLiteral("Disconnect when Overflow stops sending"),
 		       static_cast<int>(IdlePolicy::DisconnectWhenOutputStops));
 	idle_->setCurrentIndex(idle_->findData(static_cast<int>(display.idle_policy)));
 	idle_minutes_ = new QSpinBox;
@@ -167,10 +171,10 @@ DisplaySettingsDialog::DisplaySettingsDialog(const airplay::DisplaySettings &dis
 	};
 	update_minutes();
 	connect(idle_, &QComboBox::currentIndexChanged, this, update_minutes);
-	form->addRow(QStringLiteral("When idle"), idle_);
-	form->addRow(QStringLiteral("Idle minutes"), idle_minutes_);
+	form->addRow(QStringLiteral("When nothing is happening"), idle_);
+	form->addRow(QStringLiteral("Wait this long"), idle_minutes_);
 	auto *idle_note = new QLabel(QStringLiteral(
-		"Idle means OBS is neither streaming nor recording and the program scene has not changed."));
+		"Nothing is happening when OBS is not streaming or recording and the live scene has not changed."));
 	idle_note->setWordWrap(true);
 	form->addRow(idle_note);
 
@@ -195,18 +199,41 @@ DisplaySettingsDialog::DisplaySettingsDialog(const airplay::DisplaySettings &dis
 			add_scene(name, true);
 	skip_scenes_->setMaximumHeight(skip_scenes_->fontMetrics().height() * 7);
 	skip_scenes_->setToolTip(QStringLiteral(
-		"For a scene that shows this display on camera: AirPlay to it stops while that scene is on program."));
-	form->addRow(QStringLiteral("Disconnect on these scenes"), skip_scenes_);
+		"Tick a scene that shows this TV on camera. The TV disconnects while that scene is live."));
+	form->addRow(QStringLiteral("Disconnect this TV during these scenes"), skip_scenes_);
 	auto *skip_note = new QLabel(QStringLiteral(
-		"Streaming and recording are not affected. The display reconnects when you switch to any other "
-		"scene, after a short reconnect. A renamed scene must be checked again."));
+		"Streaming and recording are not affected. The TV reconnects when you switch to any other "
+		"scene (after a short pause). If you rename a scene, tick it again."));
 	skip_note->setWordWrap(true);
 	form->addRow(skip_note);
 
-	clear_password_ = new QCheckBox(QStringLiteral("Forget the saved AirPlay password"));
+	clear_password_ = new QCheckBox(QStringLiteral("Forget the saved TV password"));
 	clear_password_->setObjectName(QStringLiteral("clearPassword"));
 	clear_password_->setVisible(!display.password_protected.empty());
 	form->addRow(clear_password_);
+
+	// Collapsed unless a saved Advanced value differs from its default, so an
+	// expert setting is never hidden from the person who set it.
+	auto *advanced = new QWidget;
+	advanced->setObjectName(QStringLiteral("advancedGroup"));
+	advanced->setLayout(adv_form);
+	const bool advanced_in_use = !display.manual_ip.empty() || display.manual_port != 0 || display.wifi_tolerant ||
+				     display.latency_ms != 0 || !display.lead_mode.empty() || !display.audio_format.empty();
+	advanced->setVisible(advanced_in_use);
+	auto *advanced_toggle = new QToolButton;
+	advanced_toggle->setObjectName(QStringLiteral("advancedToggle"));
+	advanced_toggle->setText(QStringLiteral("Advanced"));
+	advanced_toggle->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+	advanced_toggle->setAutoRaise(true);
+	advanced_toggle->setCheckable(true);
+	advanced_toggle->setChecked(advanced_in_use);
+	advanced_toggle->setArrowType(advanced_in_use ? Qt::DownArrow : Qt::RightArrow);
+	connect(advanced_toggle, &QToolButton::toggled, this, [advanced, advanced_toggle](bool open) {
+		advanced->setVisible(open);
+		advanced_toggle->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
+	});
+	form->addRow(advanced_toggle);
+	form->addRow(advanced);
 
 	auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
 	QPushButton *ok = buttons->button(QDialogButtonBox::Ok);
