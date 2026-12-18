@@ -2135,6 +2135,10 @@ func (d *Daemon) handleSetLead(req Request) Response {
 	return d.statusResponseLocked(true, "")
 }
 
+// ErrNoTestAudio means a sync test was refused because the session has no
+// working audio feed, so the click could not play.
+var ErrNoTestAudio = errors.New("audio is not available, so the click cannot play")
+
 // SetTestFeed replaces the media of the live session to target (a receiver
 // address) with f's test media, or restores the live media when f is nil. Only
 // that session's sink and audio subscription change; every other display keeps
@@ -2147,9 +2151,10 @@ func (d *Daemon) SetTestFeed(target string, f airplay.TestFeed) error {
 		return fmt.Errorf("not currently streaming to %s", target)
 	}
 	sink, audio := entry.sink, entry.audioCapture
+	audioOn := entry.audio == AudioOn
 	d.mu.Unlock()
-	if f != nil && audio == nil {
-		return fmt.Errorf("audio is not available for %s, so the click cannot play", target)
+	if f != nil && (audio == nil || !audioOn) {
+		return fmt.Errorf("%w for %s", ErrNoTestAudio, target)
 	}
 	if audio != nil {
 		audio.SetTestFeed(f)

@@ -28,8 +28,10 @@ std::string sync_test_result_text(const SyncTestStatus &status);
 
 // The TV delay Overflow is using for a display, and how to change it.
 // effective_ms is the delay the helper last reported for the live session
-// (0 if it has not reported one yet).
-std::string sync_test_delay_text(const DisplaySettings &display, int global_fixed_ms, int effective_ms);
+// (0 if it has not reported one yet). With in_session false the TV is not connected:
+// the text names the saved setting, not a delay in use.
+std::string sync_test_delay_text(const DisplaySettings &display, int global_fixed_ms, int effective_ms,
+                                 bool in_session = true);
 
 // What to look and listen for while the test runs.
 std::string sync_test_instructions();

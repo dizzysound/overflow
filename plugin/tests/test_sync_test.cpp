@@ -35,6 +35,17 @@ TEST_CASE("sync test delay text: a fixed delay is the one the display is set to"
 	CHECK(has(sync_test_delay_text(d, 0, 805), "805 ms"));
 }
 
+TEST_CASE("sync test delay text: offline shows the saved setting, not a delay in use")
+{
+	DisplaySettings d;
+	d.latency_ms = 800;
+	const std::string t = sync_test_delay_text(d, 0, 0, false);
+	CHECK(has(t, "800 ms"));
+	CHECK(has(t, "saved"));
+	CHECK(!has(t, "in use"));
+	CHECK(!has(sync_test_delay_text(DisplaySettings{}, 0, 0, false), "in use:"));
+}
+
 TEST_CASE("sync test delay text: the global delay is named when no display delay is set")
 {
 	DisplaySettings d;

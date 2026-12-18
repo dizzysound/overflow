@@ -11,6 +11,8 @@ std::string sync_test_result_text(const SyncTestStatus &s)
 		return {};
 	if (s.refused == "not_live")
 		return "This TV is not live. Start the stream and wait for the green light, then try again.";
+	if (s.refused == "no_audio")
+		return "This TV has no audio feed, so the click cannot play. Check that OBS audio is flowing, then try again.";
 	if (s.refused == "helper_too_old")
 		return "The helper program is too old for this test. Update the plugin and its helper together.";
 	if (!s.refused.empty())
@@ -26,14 +28,19 @@ std::string sync_test_result_text(const SyncTestStatus &s)
 	return {};
 }
 
-std::string sync_test_delay_text(const DisplaySettings &d, int global_fixed_ms, int effective_ms)
+std::string sync_test_delay_text(const DisplaySettings &d, int global_fixed_ms, int effective_ms,
+                                 bool in_session)
 {
 	const bool fixed = d.latency_ms > 0;
 	const bool global = !fixed && global_fixed_ms > 0;
 	const int ms = effective_ms > 0 ? effective_ms : fixed ? d.latency_ms : global ? global_fixed_ms : 0;
 
 	std::string out;
-	if (ms > 0) {
+	if (!in_session) {
+		out = ms > 0 && (fixed || global)
+			      ? "TV delay setting: " + std::to_string(ms) + " ms (saved). It applies when this TV is live."
+			      : "TV delay setting: Auto. This TV is not live, so no delay is in use.";
+	} else if (ms > 0) {
 		out = "TV delay in use: " + std::to_string(ms) + " ms. ";
 		if (fixed)
 			out += "You set this value.";

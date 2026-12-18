@@ -1,10 +1,12 @@
 package bridge
 
 import (
+	"errors"
 	"log"
 	"time"
 
 	"doubletake/internal/airplay"
+	"doubletake/internal/daemon"
 	"doubletake/internal/synctest"
 )
 
@@ -53,7 +55,11 @@ func (t *syncTests) start(cmd Command, now time.Time) {
 	}
 	if err != nil {
 		log.Printf("[bridge] test_start %s: %v", cmd.DeviceID, err)
-		t.events.test(cmd.DeviceID, "refused", "not_live", 0)
+		reason := "not_live"
+		if errors.Is(err, daemon.ErrNoTestAudio) {
+			reason = "no_audio"
+		}
+		t.events.test(cmd.DeviceID, "refused", reason, 0)
 		return
 	}
 	t.cur = &syncRun{deviceID: cmd.DeviceID, ip: ip, endsAt: now.Add(time.Duration(secs) * time.Second)}

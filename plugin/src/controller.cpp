@@ -1130,7 +1130,8 @@ std::string Controller::sync_test_delay_text(const std::string &device_id) const
 		if (applied != applied_leads_.end())
 			effective = applied->second;
 	}
-	return airplay::sync_test_delay_text(d, settings_.global.target_latency_ms, effective);
+	return airplay::sync_test_delay_text(d, settings_.global.target_latency_ms, effective,
+					     view_->in_session(device_id));
 }
 
 void Controller::forget_display(const std::string &device_id)

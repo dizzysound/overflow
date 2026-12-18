@@ -171,7 +171,8 @@ ignores the two commands (logging them as unknown), and a 1.5 plugin ignores the
   `{"event":"test","device_id":"...","state":"ended","reason":"done"}`. `reason` for `ended` is `done` (time
   was up), `stopped`, `replaced` or `display_offline` (the display left the live state). A start the helper
   refuses is `{"event":"test","device_id":"...","state":"refused","reason":"not_live"}`; the display is not
-  live, or its session could not take the test.
+  live, or its session could not take the test. If its audio feed is missing or has failed, the reason is
+  `no_audio`.
 
 ## Launch flags
 

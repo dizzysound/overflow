@@ -3,11 +3,13 @@ package bridge
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"doubletake/internal/airplay"
+	"doubletake/internal/daemon"
 )
 
 type fakeTestTarget struct {
@@ -125,5 +127,14 @@ func TestSyncTestSecondStartReplacesFirst(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), `"reason":"replaced"`) {
 		t.Fatalf("events = %q, want the first test ended as replaced", out.String())
+	}
+}
+
+func TestSyncTestRefusedWithoutAudioNamesTheReason(t *testing.T) {
+	st, ft, out := newSyncTests(map[string]string{"A": "10.0.0.1"})
+	ft.err = fmt.Errorf("%w for 10.0.0.1", daemon.ErrNoTestAudio)
+	st.start(Command{Cmd: "test_start", DeviceID: "A"}, syncT0)
+	if st.cur != nil || !strings.Contains(out.String(), `"state":"refused","reason":"no_audio"`) {
+		t.Fatalf("cur %v events %q, want a no_audio refusal", st.cur, out.String())
 	}
 }
