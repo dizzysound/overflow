@@ -58,6 +58,9 @@ and the `.pkg`, then verifies the plugin signature and staple and runs `spctl` o
 unnotarized. Signing needs the login keychain unlocked, so run it in a Terminal on the Mac, not
 over ssh. Keep the certificates and the notary credentials out of the repository and CI.
 
+When the release is published, the `checksums` workflow adds `SHA256SUMS` for every asset. To run it
+again for a tag, start it from the Actions tab with that tag.
+
 ## Pull requests
 
 - Keep each pull request to one change, with tests for logic in `plugin/core/` or `helper/`.
