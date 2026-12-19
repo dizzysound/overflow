@@ -203,6 +203,20 @@ AirPlayDock::AirPlayDock(DockBackend *backend, QWidget *parent) : QWidget(parent
 	status_->setTextFormat(Qt::PlainText);
 	status_->setWordWrap(true);
 
+	banner_ = new QLabel;
+	banner_->setObjectName(QStringLiteral("dropBanner"));
+	banner_->setTextFormat(Qt::PlainText);
+	banner_->setWordWrap(true);
+	banner_->setStyleSheet(QStringLiteral("QLabel { background: #b3261e; color: white; font-weight: bold; padding: 6px; }"));
+	banner_->hide();
+
+	count_ = new QLabel;
+	count_->setObjectName(QStringLiteral("count"));
+	count_->setTextFormat(Qt::PlainText);
+	QFont count_font = count_->font();
+	count_font.setBold(true);
+	count_->setFont(count_font);
+
 	tree_ = new DisplayTree;
 	tree_->setObjectName(QStringLiteral("displays"));
 	tree_->setColumnCount(4);
@@ -247,7 +261,9 @@ AirPlayDock::AirPlayDock(DockBackend *backend, QWidget *parent) : QWidget(parent
 	setMinimumSize(420, 260);
 
 	auto *layout = new QVBoxLayout(this);
+	layout->addWidget(banner_);
 	layout->addLayout(bar);
+	layout->addWidget(count_);
 	layout->addWidget(status_);
 	layout->addWidget(tree_);
 	layout->addWidget(hint_);
@@ -286,6 +302,13 @@ AirPlayDock::AirPlayDock(DockBackend *backend, QWidget *parent) : QWidget(parent
 void AirPlayDock::refresh()
 {
 	status_->setText(QString::fromStdString(backend_->status_text()));
+	// Before the edit check below: the banner must not wait for a rename.
+	const QString banner = QString::fromStdString(backend_->drop_banner());
+	banner_->setText(banner);
+	banner_->setVisible(!banner.isEmpty());
+	const QString count = QString::fromStdString(backend_->count_text());
+	count_->setText(count);
+	count_->setVisible(!count.isEmpty());
 	start_stop_->setText(backend_->running() ? QStringLiteral("Stop") : QStringLiteral("Start"));
 	if (static_cast<DisplayTree *>(tree_)->editing())
 		return; // the controller emits rows_changed again after the rename lands
