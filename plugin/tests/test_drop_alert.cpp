@@ -141,3 +141,57 @@ TEST_CASE("DropTracker: a reconnect that never finishes becomes a drop")
 	CHECK(late.size() == 1);
 	CHECK(t.dropped().size() == 1);
 }
+
+TEST_CASE("DropTracker: a refused or timed-out connection gets a plain reason, the full error is kept")
+{
+	const std::string refused = "the TV refused the connection. Check that AirPlay is on.";
+	const std::string silent = "the TV did not answer. Check its power and network.";
+	const std::string at = "retrying: connect to 192.0.2.4:7000 failed: ";
+	const std::pair<std::string, std::string> cases[] = {
+		{at + "dial 192.0.2.4:7000: dial tcp 192.0.2.4:7000: connect: connection refused", refused},
+		{at + "connectex: No connection could be made because the target machine actively refused it.", refused},
+		{at + "dial tcp 192.0.2.4:7000: i/o timeout", silent},
+		{at + "dial tcp 192.0.2.4:7000: connect: connection timed out", silent},
+		{at + "connectex: A connection attempt failed because the connected party did not properly respond",
+		 silent},
+		{at + "context deadline exceeded", silent},
+	};
+	for (const auto &[raw, plain] : cases) {
+		DropTracker t;
+		t.update({row("a", "Lobby", "live")}, true);
+		const auto fresh = t.update({row("a", "Lobby", "retrying", raw)}, true);
+		REQUIRE(fresh.size() == 1);
+		CHECK(fresh[0].detail == raw);
+		CHECK(t.banner_text() == "Lobby stopped getting the stream: " + plain);
+		CHECK_FALSE(t.banner_is_notice());
+	}
+}
+
+TEST_CASE("DropTracker: an answer from the receiver keeps its own text")
+{
+	// No restart flag: with auto-reconnect off the helper does not mark a rejection.
+	const std::string cases[] = {
+		"failed: FairPlay setup failed: i/o timeout",
+		"failed: FairPlay setup failed: HTTP 403 (body: timed out)",
+		"failed: connect to 192.0.2.4:7000 failed: HTTP 403 (body: request timed out)",
+		"retrying: mirror setup failed: dial event channel 192.0.2.4:5000: connect: connection refused",
+	};
+	for (const std::string &raw : cases) {
+		DropTracker t;
+		t.update({row("a", "Lobby", "live")}, true);
+		t.update({row("a", "Lobby", "failed", raw)}, true);
+		CHECK(t.banner_text() == "Lobby stopped getting the stream: " + raw);
+	}
+}
+
+TEST_CASE("DropTracker: the banner is a notice only while nothing has dropped")
+{
+	DropTracker t;
+	CHECK_FALSE(t.banner_is_notice());
+	t.update({row("a", "Lobby", "live"), row("b", "Hall", "live")}, true);
+	t.note_planned_reconnect("a", "Lobby", "raising TV delay");
+	t.update({row("a", "Lobby", "connecting"), row("b", "Hall", "live")}, true);
+	CHECK(t.banner_is_notice());
+	t.update({row("a", "Lobby", "connecting"), row("b", "Hall", "retrying")}, true);
+	CHECK_FALSE(t.banner_is_notice());
+}

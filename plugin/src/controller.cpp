@@ -807,7 +807,7 @@ void Controller::update_drops()
 	if (shut_down_)
 		return;
 	for (const airplay::DroppedDisplay &drop : drops_.update(rows(), output_->active())) {
-		log(airplay::LogLevel::Warning, drop.display_name + ": stopped getting the stream: " + drop.reason);
+		log(airplay::LogLevel::Warning, drop.display_name + ": stopped getting the stream: " + drop.detail);
 		if (settings_.global.notify_on_drop)
 			notify_drop(drop);
 	}

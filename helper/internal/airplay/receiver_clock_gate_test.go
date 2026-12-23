@@ -191,6 +191,11 @@ func TestNTPTimingResponderDropsUnexpectedPeerIP(t *testing.T) {
 		t.Fatal("timed out waiting for valid timing reply")
 	}
 
+	// onReply runs after the write, so the counter can lag behind it.
+	deadline := time.Now().Add(2 * time.Second)
+	for replies.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
 	if got := replies.Load(); got != 1 {
 		t.Fatalf("onReply called %d times, want 1", got)
 	}
