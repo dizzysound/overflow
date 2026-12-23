@@ -12,11 +12,13 @@
 #include "airplay-dock.hpp"
 #include "display-settings-dialog.hpp"
 #include "global-settings-dialog.hpp"
+#include "update-banner.hpp"
 
 #include <QApplication>
 #include <QDir>
 #include <QPalette>
 #include <QPixmap>
+#include <QPushButton>
 #include <QStyleFactory>
 #include <QTreeWidget>
 
@@ -95,11 +97,13 @@ public:
 	}
 	bool can_remember_passwords() const override { return true; }
 	std::string diagnostics_report() const override { return {}; }
+	std::vector<std::string> scene_names() const override { return {}; }
+	std::string plugin_version() const override { return "0.3.0"; }
 	void set_display_enabled(const std::string &, bool) override {}
 	void set_location_enabled(const std::string &, bool) override {}
 	void rename_display(const std::string &, const std::string &) override {}
 	void update_display(const airplay::DisplaySettings &) override {}
-	void update_global(const airplay::GlobalSettings &) override {}
+	void update_global(const airplay::GlobalSettings &g) override { settings_.global = g; }
 	void add_display(const std::string &, const std::string &, int, const std::string &) override {}
 	void user_start() override {}
 	void user_stop() override {}
@@ -173,6 +177,17 @@ int main(int argc, char **argv)
 			tree->setCurrentItem(hits.front());
 	}
 	ok &= save(dock, out + QStringLiteral("/dock.png"));
+
+	// The update notice, fed a sample reply instead of the network.
+	if (auto *banner = dock.update_banner()) {
+		banner->set_fetcher([](UpdateBanner::Reply reply) {
+			reply(true, R"([{"tag_name":"v0.4.0","draft":false,"prerelease":false,
+"body":"- Overflow now tells you in OBS when a new version is out.\n- Fewer dropouts on Wi-Fi TVs.","html_url":"https://github.com/dizzysound/overflow/releases/tag/v0.4.0"}])");
+		});
+		banner->check_now({});
+		banner->whats_new_button()->setChecked(true);
+		ok &= save(dock, out + QStringLiteral("/dock-update.png"));
+	}
 
 	airplay::DisplaySettings display = backend.settings().displays.front();
 	display.wifi_tolerant = false;

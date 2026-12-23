@@ -43,6 +43,7 @@ target_sources(core-tests PRIVATE test_viewmodel.cpp)
 target_sources(core-tests PRIVATE test_drop_alert.cpp)
 target_sources(core-tests PRIVATE test_network_check.cpp)
 target_sources(core-tests PRIVATE test_media_queue.cpp)
+target_sources(core-tests PRIVATE test_update_check.cpp)
 target_sources(core-tests PRIVATE test_supervisor.cpp)
 target_sources(core-tests PRIVATE test_remote_control.cpp)
 
@@ -69,6 +70,7 @@ if(AIRPLAY_UI_TESTS)
     ../src/ui/add-display-dialog.cpp
     ../src/ui/cant-see-tv-dialog.cpp
     ../src/ui/network-probe.cpp
+    ../src/ui/update-banner.cpp
   )
   target_include_directories(ui-tests PRIVATE ../src/ui)
   target_include_directories(ui-tests SYSTEM PRIVATE third_party)
@@ -93,6 +95,7 @@ if(AIRPLAY_SCREENSHOTS)
     ../src/ui/add-display-dialog.cpp
     ../src/ui/cant-see-tv-dialog.cpp
     ../src/ui/network-probe.cpp
+    ../src/ui/update-banner.cpp
   )
   target_include_directories(screenshots PRIVATE ../src/ui)
   target_link_libraries(screenshots PRIVATE airplay-core Qt6::Widgets Qt6::Network)

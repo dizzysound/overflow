@@ -183,7 +183,9 @@ bool operator==(const GlobalSettings &a, const GlobalSettings &b)
 	       a.start_with_recording == b.start_with_recording && a.target_latency_ms == b.target_latency_ms &&
 	       a.auto_latency_ms == b.auto_latency_ms && a.last_audio_age_ms == b.last_audio_age_ms &&
 	       a.timing == b.timing && a.eld_encoder == b.eld_encoder && a.verbose_helper_log == b.verbose_helper_log &&
-	       a.notify_on_drop == b.notify_on_drop;
+	       a.notify_on_drop == b.notify_on_drop &&
+	       a.check_updates == b.check_updates && a.include_beta == b.include_beta &&
+	       a.skipped_update_version == b.skipped_update_version && a.last_update_check == b.last_update_check;
 }
 
 bool operator!=(const GlobalSettings &a, const GlobalSettings &b)
@@ -248,6 +250,10 @@ std::string settings_to_json(const Settings &s)
 	g["eld_encoder"] = s.global.eld_encoder;
 	g["verbose_helper_log"] = s.global.verbose_helper_log;
 	g["notify_on_drop"] = s.global.notify_on_drop;
+	g["check_updates"] = s.global.check_updates;
+	g["include_beta"] = s.global.include_beta;
+	g["skipped_update_version"] = s.global.skipped_update_version;
+	g["last_update_check"] = s.global.last_update_check;
 
 	OrderedJson displays = OrderedJson::array();
 	for (const DisplaySettings &r : s.displays) {
@@ -317,6 +323,12 @@ Settings settings_from_json(const std::string &text, std::string *warning)
 		s.global.eld_encoder = get_bool(*g, "eld_encoder", true);
 		s.global.verbose_helper_log = get_bool(*g, "verbose_helper_log", false);
 		s.global.notify_on_drop = get_bool(*g, "notify_on_drop", false);
+		s.global.check_updates = get_bool(*g, "check_updates", true);
+		s.global.include_beta = get_bool(*g, "include_beta", false);
+		s.global.skipped_update_version = get_str(*g, "skipped_update_version");
+		const auto lc = g->find("last_update_check");
+		if (lc != g->end() && lc->is_number_integer() && lc->get<int64_t>() > 0)
+			s.global.last_update_check = lc->get<int64_t>();
 	}
 
 	const auto displays = j.find("displays");

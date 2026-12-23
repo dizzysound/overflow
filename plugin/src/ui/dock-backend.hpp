@@ -35,6 +35,8 @@ public:
 	// recent log lines. Never includes a password or a password_protected
 	// blob; those show as "password: saved" or "password: none".
 	virtual std::string diagnostics_report() const = 0;
+	// The running plugin's version, for the update check ("0.3.0").
+	virtual std::string plugin_version() const = 0;
 
 	virtual void set_display_enabled(const std::string &device_id, bool enabled) = 0;
 	// Selects or deselects every display in a location at once.

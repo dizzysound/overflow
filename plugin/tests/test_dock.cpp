@@ -8,6 +8,7 @@
 #include "display-settings-dialog.hpp"
 #include "sync-test-dialog.hpp"
 #include "global-settings-dialog.hpp"
+#include "update-banner.hpp"
 
 #include <doctest/doctest.h>
 
@@ -27,6 +28,7 @@
 #include <QMainWindow>
 #include <QMenu>
 #include <QMessageBox>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QThread>
@@ -65,6 +67,7 @@ public:
 	std::vector<std::string> scene_names() const override { return {"Stage", "Lobby Wide"}; }
 	bool can_remember_passwords() const override { return true; }
 	std::string diagnostics_report() const override { return "diagnostics report\n"; }
+	std::string plugin_version() const override { return "0.3.0"; }
 	void set_display_enabled(const std::string &id, bool enabled) override
 	{
 		calls.push_back("enable " + id + (enabled ? " on" : " off"));
@@ -78,7 +81,11 @@ public:
 		calls.push_back("rename " + id + " " + name);
 	}
 	void update_display(const airplay::DisplaySettings &d) override { calls.push_back("update " + d.device_id); }
-	void update_global(const airplay::GlobalSettings &) override { calls.push_back("global"); }
+	void update_global(const airplay::GlobalSettings &g) override
+	{
+		settings_.global = g;
+		calls.push_back("global");
+	}
 	void add_display(const std::string &name, const std::string &ip, int port, const std::string &location) override
 	{
 		calls.push_back("add " + name + " " + ip + " " + std::to_string(port) + " " + location);
@@ -939,4 +946,192 @@ TEST_CASE("Can't see my TV?: a check ends with results and the button back on")
 	}
 	REQUIRE(dialog.check_button()->isEnabled());
 	CHECK(dialog.results()->text().contains(QStringLiteral("<b>")));
+}
+
+namespace {
+const char *kUpdateReply = R"([{"tag_name":"v0.4.0","draft":false,"prerelease":false,"body":"New things","html_url":"https://github.com/dizzysound/overflow/releases/tag/v0.4.0"}])";
+
+// A fetcher that answers at once with a fixed reply.
+UpdateBanner::Fetcher answer(bool ok, const char *body)
+{
+	return [ok, body](UpdateBanner::Reply reply) { reply(ok, body); };
+}
+} // namespace
+
+TEST_CASE("update banner: hidden until a newer release is found, then shows version and notes")
+{
+	FakeBackend backend;
+	AirPlayDock dock(&backend);
+	UpdateBanner *banner = dock.update_banner();
+	REQUIRE(banner);
+	CHECK(banner->isHidden());
+	banner->set_fetcher(answer(true, kUpdateReply));
+	QString result;
+	banner->check_now([&](QString text) { result = text; });
+	CHECK_FALSE(banner->isHidden());
+	CHECK(banner->title_label()->text() == QStringLiteral("Overflow 0.4.0 is available"));
+	CHECK(banner->notes_view()->toPlainText() == QStringLiteral("New things"));
+	CHECK(result.contains(QStringLiteral("0.4.0")));
+	CHECK(backend.settings().global.last_update_check > 0);
+}
+
+TEST_CASE("update banner: no banner when up to date, offline, or the reply is junk")
+{
+	FakeBackend backend;
+	AirPlayDock dock(&backend);
+	UpdateBanner *banner = dock.update_banner();
+	banner->set_fetcher(answer(true, R"([{"tag_name":"v0.3.0","draft":false,"prerelease":false}])"));
+	QString result;
+	banner->check_now([&](QString text) { result = text; });
+	CHECK(banner->isHidden());
+	CHECK(result.contains(QStringLiteral("up to date")));
+
+	backend.settings_.global.last_update_check = 0;
+	banner->set_fetcher(answer(false, ""));
+	banner->check_now([&](QString text) { result = text; });
+	CHECK(banner->isHidden());
+	CHECK(result.contains(QStringLiteral("Could not reach")));
+	CHECK(backend.settings_.global.last_update_check == 0); // a failed check is not recorded
+
+	banner->set_fetcher(answer(true, "<html>rate limited</html>"));
+	banner->check_now([&](QString) {});
+	CHECK(banner->isHidden());
+}
+
+TEST_CASE("update banner: Skip this version hides it and persists; a newer release shows again")
+{
+	FakeBackend backend;
+	AirPlayDock dock(&backend);
+	UpdateBanner *banner = dock.update_banner();
+	banner->set_fetcher(answer(true, kUpdateReply));
+	banner->check_now({});
+	REQUIRE_FALSE(banner->isHidden());
+	banner->skip_button()->click();
+	CHECK(banner->isHidden());
+	CHECK(backend.settings_.global.skipped_update_version == "0.4.0");
+	banner->check_now({});
+	CHECK(banner->isHidden());
+	banner->set_fetcher(answer(true, R"([{"tag_name":"v0.4.1","draft":false,"prerelease":false}])"));
+	banner->check_now({});
+	CHECK_FALSE(banner->isHidden());
+}
+
+TEST_CASE("update banner: Later hides it for this session only; Check now brings it back")
+{
+	FakeBackend backend;
+	AirPlayDock dock(&backend);
+	UpdateBanner *banner = dock.update_banner();
+	banner->set_fetcher(answer(true, kUpdateReply));
+	banner->check_now({});
+	banner->later_button()->click();
+	CHECK(banner->isHidden());
+	CHECK(backend.settings_.global.skipped_update_version.empty()); // not saved
+	banner->check_now({});
+	CHECK_FALSE(banner->isHidden());
+}
+
+TEST_CASE("update banner: beta releases only when Include beta versions is on")
+{
+	FakeBackend backend;
+	AirPlayDock dock(&backend);
+	UpdateBanner *banner = dock.update_banner();
+	banner->set_fetcher(answer(true, R"([{"tag_name":"v0.4.0-beta.1","draft":false,"prerelease":true}])"));
+	banner->check_now({});
+	CHECK(banner->isHidden());
+	backend.settings_.global.include_beta = true;
+	banner->check_now({});
+	CHECK_FALSE(banner->isHidden());
+}
+
+TEST_CASE("update banner: a shown beta goes away when beta is switched off")
+{
+	FakeBackend backend;
+	AirPlayDock dock(&backend);
+	UpdateBanner *banner = dock.update_banner();
+	backend.settings_.global.include_beta = true;
+	banner->set_fetcher(answer(true, R"([{"tag_name":"v0.4.0-beta.1","draft":false,"prerelease":true}])"));
+	banner->check_now({});
+	CHECK_FALSE(banner->isHidden());
+	backend.settings_.global.include_beta = false;
+	banner->refresh();
+	CHECK(banner->isHidden());
+}
+
+TEST_CASE("update banner: a GitHub prerelease with a plain tag goes away when beta is switched off")
+{
+	FakeBackend backend;
+	AirPlayDock dock(&backend);
+	UpdateBanner *banner = dock.update_banner();
+	backend.settings_.global.include_beta = true;
+	banner->set_fetcher(answer(true, R"([{"tag_name":"v0.4.0","draft":false,"prerelease":true}])"));
+	banner->check_now({});
+	CHECK_FALSE(banner->isHidden());
+	backend.settings_.global.include_beta = false;
+	banner->refresh();
+	CHECK(banner->isHidden());
+}
+
+TEST_CASE("update banner: Check now says so when the newer release was skipped")
+{
+	FakeBackend backend;
+	AirPlayDock dock(&backend);
+	UpdateBanner *banner = dock.update_banner();
+	banner->set_fetcher(answer(true, kUpdateReply));
+	banner->check_now({});
+	banner->skip_button()->click();
+	QString result;
+	banner->check_now([&](QString text) { result = text; });
+	CHECK(banner->isHidden());
+	CHECK(result.contains(QStringLiteral("0.4.0")));
+	CHECK(result.contains(QStringLiteral("skipped")));
+}
+
+TEST_CASE("update banner: a failed automatic check is not repeated before a day passes")
+{
+	FakeBackend backend;
+	AirPlayDock dock(&backend);
+	UpdateBanner *banner = dock.update_banner();
+	int calls = 0;
+	banner->set_fetcher([&](UpdateBanner::Reply reply) {
+		++calls;
+		reply(false, "");
+	});
+	banner->auto_check_tick();
+	banner->auto_check_tick();
+	CHECK(calls == 1);
+}
+
+TEST_CASE("update banner never opens a dialog or a window of its own")
+{
+	FakeBackend backend;
+	AirPlayDock dock(&backend);
+	UpdateBanner *banner = dock.update_banner();
+	banner->set_fetcher(answer(true, kUpdateReply));
+	banner->check_now({});
+	CHECK(banner->parent() == &dock);
+	CHECK_FALSE(banner->isWindow());
+	CHECK(QApplication::activeModalWidget() == nullptr);
+}
+
+TEST_CASE("global settings dialog: update options round-trip and Check now reports back")
+{
+	airplay::GlobalSettings g;
+	g.skipped_update_version = "0.4.0";
+	g.last_update_check = 12345;
+	QString shown;
+	GlobalSettingsDialog dialog(g, {"obs_x264"}, nullptr, {}, [&](std::function<void(QString)> done) { done(QStringLiteral("Overflow is up to date.")); });
+	CHECK(dialog.result_settings() == g);
+	auto *auto_check = dialog.findChild<QCheckBox *>(QStringLiteral("checkUpdates"));
+	REQUIRE(auto_check);
+	CHECK(auto_check->isChecked());
+	CHECK_FALSE(dialog.findChild<QCheckBox *>(QStringLiteral("includeBeta"))->isChecked());
+	auto_check->setChecked(false);
+	dialog.findChild<QCheckBox *>(QStringLiteral("includeBeta"))->setChecked(true);
+	const airplay::GlobalSettings out = dialog.result_settings();
+	CHECK_FALSE(out.check_updates);
+	CHECK(out.include_beta);
+	CHECK(out.skipped_update_version == "0.4.0"); // kept, not editable here
+	CHECK(out.last_update_check == 12345);
+	dialog.findChild<QPushButton *>(QStringLiteral("checkNow"))->click();
+	CHECK(dialog.findChild<QLabel *>(QStringLiteral("checkNowResult"))->text() == QStringLiteral("Overflow is up to date."));
 }

@@ -13,6 +13,7 @@
 #include <QGroupBox>
 #include <QLabel>
 #include <QMessageBox>
+#include <QPointer>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QStandardPaths>
@@ -26,8 +27,9 @@ using airplay::TimingMode;
 
 GlobalSettingsDialog::GlobalSettingsDialog(const airplay::GlobalSettings &global,
 					   const std::vector<std::string> &encoders, QWidget *parent,
-					   std::function<std::string()> diagnostics)
-	: QDialog(parent), original_(global), diagnostics_(std::move(diagnostics))
+					   std::function<std::string()> diagnostics,
+					   std::function<void(std::function<void(QString)>)> check_now)
+	: QDialog(parent), original_(global), diagnostics_(std::move(diagnostics)), check_now_(std::move(check_now))
 {
 	setWindowTitle(QStringLiteral("Overflow settings"));
 
@@ -121,6 +123,38 @@ GlobalSettingsDialog::GlobalSettingsDialog(const airplay::GlobalSettings &global
 	connect(save_log, &QPushButton::clicked, this, &GlobalSettingsDialog::save_diagnostic_log);
 	adv_form->addRow(save_log);
 
+	check_updates_ = new QCheckBox(QStringLiteral("Check for updates automatically"));
+	check_updates_->setObjectName(QStringLiteral("checkUpdates"));
+	check_updates_->setChecked(global.check_updates);
+	check_updates_->setToolTip(QStringLiteral(
+		"Reads the public list of Overflow releases on GitHub at OBS start and then at most once a day. Nothing else is sent."));
+	adv_form->addRow(check_updates_);
+
+	include_beta_ = new QCheckBox(QStringLiteral("Include beta versions"));
+	include_beta_->setObjectName(QStringLiteral("includeBeta"));
+	include_beta_->setChecked(global.include_beta);
+	adv_form->addRow(include_beta_);
+
+	auto *check_btn = new QPushButton(QStringLiteral("Check now"));
+	check_btn->setObjectName(QStringLiteral("checkNow"));
+	check_btn->setEnabled(static_cast<bool>(check_now_));
+	auto *check_result = new QLabel;
+	check_result->setObjectName(QStringLiteral("checkNowResult"));
+	check_result->setWordWrap(true);
+	connect(check_btn, &QPushButton::clicked, this, [this, check_btn, check_result] {
+		check_btn->setEnabled(false);
+		check_result->setText(QStringLiteral("Checking..."));
+		QPointer<QLabel> label(check_result);
+		QPointer<QPushButton> button(check_btn);
+		check_now_([label, button](QString text) {
+			if (label)
+				label->setText(text);
+			if (button)
+				button->setEnabled(true);
+		});
+	});
+	adv_form->addRow(check_btn, check_result);
+
 	auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
 	connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
 	connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -146,6 +180,8 @@ airplay::GlobalSettings GlobalSettingsDialog::result_settings() const
 	g.eld_encoder = eld_->isChecked();
 	g.verbose_helper_log = verbose_log_->isChecked();
 	g.notify_on_drop = notify_drop_->isChecked();
+	g.check_updates = check_updates_->isChecked();
+	g.include_beta = include_beta_->isChecked();
 	return g;
 }
 

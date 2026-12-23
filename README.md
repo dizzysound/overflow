@@ -33,6 +33,12 @@ delay and audio health. (Sample rooms.)
 
 Per-display settings, and the plugin's settings.
 
+<p>
+  <img src="docs/images/dock-update.png" width="560" alt="The Overflow dock with an update notice at the top: Overflow 0.4.0 is available, with What's new, Download, Skip this version and Later, and the release notes open below">
+</p>
+
+The update notice. (Sample version.)
+
 ## Features
 
 - **Many rooms at once.** Check the displays you want and press Start. Group displays by location
@@ -145,6 +151,20 @@ New to Overflow? The [volunteer guide](docs/volunteer-guide.md) takes you from i
 room in about 10 minutes and has a Sunday-morning checklist. Start OBS and open **Docks > Overflow**.
 Full instructions, upgrade steps and troubleshooting are in
 [`plugin/README.md`](plugin/README.md).
+
+## Update notice and privacy
+
+Overflow tells you inside OBS when a new version is out. At OBS start, and then at most once a day,
+it reads the public list of Overflow releases on GitHub (`api.github.com`, over HTTPS, no account
+and no token). If a newer release exists, a notice shows at the top of the Overflow dock with
+**What's new**, **Download** (opens the release page in your browser), **Skip this version** and
+**Later**. The notice is only in the dock: it never opens a dialog, so it cannot pop up while you
+stream or record. Overflow does not download or install anything by itself.
+
+Overflow sends nothing but that one request. It sends no identifier, no version of your system, and
+no list of your displays. GitHub sees the request as it sees any web request (your IP address).
+Turn it off in **Settings > Advanced > Check for updates automatically**. **Check now** runs a check
+on demand, and **Include beta versions** adds pre-releases (off by default).
 
 ## How it works
 
