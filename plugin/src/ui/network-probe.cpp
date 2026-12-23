@@ -4,16 +4,20 @@
 #include "network-probe.hpp"
 
 #include <QByteArray>
+#include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileInfo>
 #include <QHash>
 #include <QHostAddress>
 #include <QNetworkInterface>
+#include <QNetworkProxy>
 #include <QProcess>
 #include <QSet>
 #include <QStandardPaths>
 #include <QString>
 #include <QStringList>
+#include <QTcpSocket>
 #include <QUdpSocket>
 
 #include <memory>
@@ -142,6 +146,15 @@ int count_mdns_replies()
 	return static_cast<int>(seen.size());
 }
 
+// A TV with AirPlay on listens on TCP 7000. Connects and closes; sends nothing.
+Tri tv_answers(const std::string &ip)
+{
+	QTcpSocket socket;
+	socket.setProxy(QNetworkProxy::NoProxy);
+	socket.connectToHost(QHostAddress(QString::fromStdString(ip)), 7000);
+	return socket.waitForConnected(2000) ? Tri::Yes : Tri::No;
+}
+
 bool looks_like_vpn(const QNetworkInterface &i)
 {
 	const QString name = i.name().toLower();
@@ -194,6 +207,19 @@ Interfaces read_interfaces()
 }
 
 #ifdef _WIN32
+// The form Windows stores in a firewall rule. OBS can give a path relative to
+// its own folder, with forward slashes.
+std::string native_path(const std::string &path)
+{
+	if (path.empty())
+		return path;
+	const QFileInfo info(QString::fromStdString(path));
+	QString full = info.canonicalFilePath();
+	if (full.isEmpty())
+		full = QDir::cleanPath(info.absoluteFilePath());
+	return QDir::toNativeSeparators(full).toStdString();
+}
+
 Tri windows_ps(const QString &script)
 {
 	QString out;
@@ -238,43 +264,10 @@ Tri windows_network_private(const std::string &ip)
 					 "catch { 'UNKNOWN' }"));
 }
 
-// Yes: every TV-facing network has its firewall off, or an enabled inbound allow
-// rule for UDP 60000-60099 or for overflow-helper.exe that covers its category.
-// No: the firewall is on and no such rule exists at all. Unknown: anything
-// else, for example a rule that covers only some of the networks.
-Tri windows_firewall_allows(const std::string &ip)
+Tri windows_firewall_allows(const std::string &ip, const std::string &helper_path)
 {
 	return windows_ps(windows_categories(ip) +
-			  QStringLiteral(
-				  "try { if ($cats.Count -eq 0) { 'UNKNOWN'; exit }; "
-				  "$on = @(Get-NetFirewallProfile -PolicyStore ActiveStore | Where-Object { $_.Enabled -eq 'True' } | ForEach-Object { [string]$_.Name }); "
-				  "$map = @{ 'Public'='Public'; 'Private'='Private'; 'DomainAuthenticated'='Domain' }; "
-				  "$need = @($cats | ForEach-Object { $map[$_] } | Where-Object { $_ -and ($on -contains $_) }); "
-				  "if ($need.Count -eq 0) { 'YES'; exit }; "
-				  "$hit = @(); $scoped = $false; "
-				  "foreach ($x in (Get-NetFirewallRule -PolicyStore ActiveStore -Direction Inbound -Enabled True)) { "
-				  "$p = $x | Get-NetFirewallPortFilter; "
-				  "$app = [string](($x | Get-NetFirewallApplicationFilter).Program); "
-				  "$udp = ($p.Protocol -eq 'UDP' -or $p.Protocol -eq 'Any'); "
-				  "$ports = ($p.LocalPort -join ','); "
-				  "$portHit = $udp -and ($ports -match '60000-60099'); "
-				  "$anyPort = $udp -and ($ports -eq 'Any'); "
-				  "$appHit = ($app -match 'overflow-helper') -and $anyPort; "
-				  "$appAny = ($app -eq 'Any' -or $app -eq ''); "
-				  "$relevant = $portHit -or $appHit -or ($anyPort -and $appAny); "
-				  "if (-not $relevant) { continue }; "
-				  "if ($x.Action -ne 'Allow') { 'UNKNOWN'; exit }; "
-				  "if (-not ($portHit -or $appHit)) { continue }; "
-				  "$remote = [string](($x | Get-NetFirewallAddressFilter).RemoteAddress); "
-				  "if ($remote -ne 'Any') { $scoped = $true; continue }; "
-				  "if ($portHit -and -not $appAny -and $app -notmatch 'overflow-helper') { $scoped = $true; continue }; "
-				  "$hit += $x }; "
-				  "if ($hit.Count -eq 0) { if ($scoped) { 'UNKNOWN' } else { 'NO' }; exit }; "
-				  "foreach ($n in $need) { $ok = $false; foreach ($x in $hit) { "
-				  "$pr = [string]$x.Profile; if ($pr -match 'Any' -or $pr -match $n) { $ok = $true } }; "
-				  "if (-not $ok) { 'UNKNOWN'; exit } }; "
-				  "'YES' } "
-				  "catch { 'UNKNOWN' }"));
+			  QString::fromStdString(airplay::windows_firewall_script(helper_path)));
 }
 #endif
 
@@ -338,7 +331,7 @@ Tri linux_firewall_allows()
 
 } // namespace
 
-airplay::NetworkFacts probe_network(const std::string &ip, int displays_found)
+airplay::NetworkFacts probe_network(const std::string &ip, int displays_found, const std::string &helper_path)
 {
 	airplay::NetworkFacts f;
 #if defined(_WIN32)
@@ -358,15 +351,19 @@ airplay::NetworkFacts probe_network(const std::string &ip, int displays_found)
 	if (!ip.empty() && airplay::parse_ipv4(ip, tv)) {
 		f.ip_given = true;
 		f.same_subnet = airplay::in_same_subnet(tv, ifs.nets);
+		f.tv_answers = tv_answers(ip);
 	}
 
 	f.mdns_replies = count_mdns_replies();
 
 #if defined(_WIN32)
 	f.network_private = windows_network_private(ip);
-	f.firewall_allows_receivers = windows_firewall_allows(ip);
+	f.firewall_allows_receivers = windows_firewall_allows(ip, native_path(helper_path));
 #elif defined(__linux__)
+	(void)helper_path;
 	f.firewall_allows_receivers = linux_firewall_allows();
+#else
+	(void)helper_path;
 #endif
 	return f;
 }

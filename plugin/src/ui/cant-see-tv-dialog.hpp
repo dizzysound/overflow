@@ -9,6 +9,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <string>
 
 class QLabel;
 class QLineEdit;
@@ -19,8 +20,9 @@ class QPushButton;
 class CantSeeTvDialog : public QDialog {
 public:
 	// `displays_found` is how many displays the dock lists now. `add_by_ip` opens
-	// the dock's "Add display..." dialog.
-	CantSeeTvDialog(int displays_found, std::function<void()> add_by_ip, QWidget *parent = nullptr);
+	// the dock's "Add display..." dialog. `helper_path` is the running helper.
+	CantSeeTvDialog(int displays_found, std::function<void()> add_by_ip, std::string helper_path = {},
+			QWidget *parent = nullptr);
 	~CantSeeTvDialog() override;
 
 	QLabel *results() const { return results_; }
@@ -31,6 +33,7 @@ private:
 	void run_check();
 
 	int displays_found_;
+	std::string helper_path_;
 	QLineEdit *ip_ = nullptr;
 	QPushButton *check_ = nullptr;
 	QLabel *results_ = nullptr;

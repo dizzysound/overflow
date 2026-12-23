@@ -5,6 +5,12 @@
 
 #include <doctest/doctest.h>
 
+#ifdef _WIN32
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#endif
+
 using namespace airplay;
 
 namespace {
@@ -71,11 +77,16 @@ TEST_CASE("firewall result per OS")
 	CHECK(find(diagnose_network(f), CheckId::Firewall)->severity == Severity::Info);
 }
 
-TEST_CASE("Windows Public profile is a problem; Linux has no profile check")
+TEST_CASE("Windows Public profile is context unless nothing gets through; Linux has no profile check")
 {
 	NetworkFacts f = silent(HostOs::Windows);
 	f.network_private = Tri::No;
-	CHECK(find(diagnose_network(f), CheckId::NetworkProfile)->severity == Severity::Problem);
+	CHECK(find(diagnose_network(f), CheckId::NetworkProfile)->severity == Severity::Warning);
+	f.firewall_allows_receivers = Tri::Yes;
+	CHECK(find(diagnose_network(f), CheckId::NetworkProfile)->severity == Severity::Info);
+	f.firewall_allows_receivers = Tri::Unknown;
+	f.mdns_replies = 2;
+	CHECK(find(diagnose_network(f), CheckId::NetworkProfile)->severity == Severity::Info);
 	f.network_private = Tri::Yes;
 	CHECK(find(diagnose_network(f), CheckId::NetworkProfile)->severity == Severity::Ok);
 	f.os = HostOs::Linux;
@@ -185,3 +196,63 @@ TEST_CASE("in_same_subnet")
 	local[0].prefix = 33; // bad entry is skipped
 	CHECK(in_same_subnet(tv_other, local) == Tri::No);
 }
+
+TEST_CASE("the TV's own address is reported only from a connection to it")
+{
+	NetworkFacts f = silent(HostOs::Linux);
+	f.mdns_replies = 3; // other devices answering says nothing about this TV
+	f.ip_given = true;
+	f.same_subnet = Tri::Yes;
+	CHECK(find(diagnose_network(f), CheckId::TvAddress) == nullptr);
+	f.tv_answers = Tri::No;
+	CHECK(find(diagnose_network(f), CheckId::TvAddress)->severity == Severity::Warning);
+	f.tv_answers = Tri::Yes;
+	CHECK(find(diagnose_network(f), CheckId::TvAddress)->severity == Severity::Ok);
+}
+
+TEST_CASE("firewall script quotes the helper path")
+{
+	const std::string s = windows_firewall_script("C:\\Users\\O'Brien\\overflow-helper.exe");
+	CHECK(s.rfind("$helper = 'C:\\Users\\O''Brien\\overflow-helper.exe'; ", 0) == 0);
+}
+
+#ifdef _WIN32
+namespace {
+
+// Runs the real script in PowerShell against stand-in firewall cmdlets (a
+// function takes precedence over a cmdlet), so no firewall is read or changed.
+std::string firewall_answer(const std::string &helper, const std::string &program, const std::string &ports)
+{
+	const auto dir = std::filesystem::temp_directory_path();
+	const auto script = dir / "overflow-fw-test.ps1";
+	const auto out = dir / "overflow-fw-test.txt";
+	std::ofstream(script)
+		<< "function Get-NetFirewallProfile { [pscustomobject]@{ Name='Public'; Enabled='True' } }\n"
+		<< "function Get-NetFirewallRule { [pscustomobject]@{ Action='Allow'; Profile='Any' } }\n"
+		<< "function Get-NetFirewallPortFilter { process { [pscustomobject]@{ Protocol='UDP'; LocalPort='" << ports
+		<< "' } } }\n"
+		<< "function Get-NetFirewallApplicationFilter { process { [pscustomobject]@{ Program='" << program
+		<< "' } } }\n"
+		<< "function Get-NetFirewallAddressFilter { process { [pscustomobject]@{ RemoteAddress='Any' } } }\n"
+		<< "$cats = @('Public'); " << windows_firewall_script(helper) << "\n";
+	const std::string cmd = "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" +
+				script.string() + "\" > \"" + out.string() + "\"";
+	REQUIRE(std::system(cmd.c_str()) == 0);
+	std::string word;
+	std::ifstream(out) >> word;
+	return word;
+}
+
+} // namespace
+
+TEST_CASE("Windows firewall rules count only for the running helper")
+{
+	const std::string now = "C:\\obs\\overflow-helper.exe";
+	const std::string old = "C:\\old\\overflow-helper.exe";
+	for (const char *ports : {"60000-60099", "Any"}) {
+		CHECK(firewall_answer(now, now, ports) == "YES");
+		CHECK(firewall_answer(now, old, ports) == "NO");
+	}
+	CHECK(firewall_answer(now, "Any", "60000-60099") == "YES");
+}
+#endif

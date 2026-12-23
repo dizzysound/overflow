@@ -32,9 +32,11 @@ struct NetworkFacts {
 	// Only when the user gave the TV's address.
 	bool ip_given = false;
 	Tri same_subnet = Tri::Unknown;
+	// The given address accepted a connection on the AirPlay port (7000).
+	Tri tv_answers = Tri::Unknown;
 };
 
-enum class CheckId { LocalNetwork, Firewall, NetworkProfile, Discovery, Vpn, Subnet, WifiIsolation };
+enum class CheckId { LocalNetwork, Firewall, NetworkProfile, Discovery, Vpn, Subnet, WifiIsolation, TvAddress };
 enum class Severity { Problem, Warning, Info, Ok };
 
 struct Finding {
@@ -59,5 +61,11 @@ bool parse_ipv4(const std::string &text, uint32_t &out);
 // Yes if `ip` is inside any of `local`; No if it is in none; Unknown if
 // `local` is empty.
 Tri in_same_subnet(uint32_t ip, const std::vector<Ipv4Net> &local);
+
+// The PowerShell that decides whether Windows Firewall lets the TV's replies
+// reach `helper_path` (the running overflow-helper.exe, native separators).
+// The caller sets $cats to the network categories first. Prints YES, NO or
+// UNKNOWN. A program rule counts only when it names that exact file.
+std::string windows_firewall_script(const std::string &helper_path);
 
 } // namespace airplay
