@@ -204,7 +204,7 @@ int main(int argc, char **argv)
 
 	GlobalSettingsDialog global_dialog(backend.settings().global, backend.available_encoders(), nullptr, {},
 					   [](bool, std::function<void(QString)>) {}); // enables Check now
-	global_dialog.adjustSize();
+	global_dialog.resize(490, 590); // adjustSize stops short of the wrapped note
 	ok &= save(global_dialog, out + QStringLiteral("/settings.png"));
 
 	return ok ? 0 : 1;
