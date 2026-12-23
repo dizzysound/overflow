@@ -256,6 +256,8 @@ jobs:
           if (Test-Path "$Obs\obs-plugins\64bit\obs-overflow.dll") { throw "portable plugin still present after uninstall" }
           netsh advfirewall firewall show rule name="$Rule" | Out-Null
           if ($LASTEXITCODE -eq 0) { throw "firewall rule still present after uninstall" }
+          # That netsh call is meant to fail; do not let its code fail the step.
+          exit 0
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: obs-overflow-windows-x64-installer
