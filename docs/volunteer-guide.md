@@ -19,6 +19,10 @@ Download the file for your system from the [Releases](../../../releases) page, t
 
 **Windows**
 
+If the release has a file that ends in `-setup.exe`, run it. It does steps 1 to 4 for you. It is not
+code-signed, so if Windows says "Windows protected your PC", click **More info**, then **Run anyway**.
+If the release has only the zip file, do these steps:
+
 1. Right-click the `obs-overflow-<version>-windows-x64.zip` file and choose **Extract All...**.
 2. Open the folder `C:\ProgramData\obs-studio\plugins\`. The `ProgramData` folder is hidden. Type
    the path in the address bar of File Explorer. If the `plugins` folder does not exist, create it

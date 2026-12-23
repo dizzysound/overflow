@@ -183,11 +183,85 @@ jobs:
           name: obs-overflow-windows-x64
           path: plugin/release/obs-overflow-*-windows-x64.zip
           if-no-files-found: error
-      # Plan 3's installer job consumes this tree.
+      # The installer job consumes this tree.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: obs-overflow-windows-x64-tree
           path: plugin/release/RelWithDebInfo
+          if-no-files-found: error
+
+  installer-windows:
+    name: installer (windows)
+    runs-on: windows-2022
+    # Public only: a paid runner on the private repository. See core-tests.
+    if: ${{ !github.event.repository.private }}
+    needs: [plugin-windows]
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: obs-overflow-windows-x64-tree
+          path: tree
+      - name: Install Inno Setup
+        run: choco install innosetup --version=6.7.1 --no-progress -y
+      - name: Build the installer
+        run: |
+          $Version = (Get-Content plugin/buildspec.json -Raw | ConvertFrom-Json).version
+          $Iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          & $Iscc "/DAppVersion=$Version" "/DSourceDir=$env:GITHUB_WORKSPACE\tree" "/DOutputDir=$env:GITHUB_WORKSPACE\installer" plugin/tools/windows-installer/overflow.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Get-ChildItem installer
+      - name: Test install, firewall rule and uninstall
+        run: |
+          $Setup = (Get-ChildItem installer/obs-overflow-*-windows-x64-setup.exe).FullName
+          $Dll = "$env:ProgramData\obs-studio\plugins\obs-overflow\bin\64bit\obs-overflow.dll"
+          $Rule = "Overflow AirPlay helper (UDP 60000-60099)"
+          # Standard install.
+          $p = Start-Process $Setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/LOG=$env:RUNNER_TEMP\install.log" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content "$env:RUNNER_TEMP\install.log" -Tail 40; throw "install exit $($p.ExitCode)" }
+          if (-not (Test-Path $Dll)) { throw "plugin not installed: $Dll" }
+          # The add rule call must have exited 0 (a non-zero code would show an error box).
+          $add = Select-String -Path "$env:RUNNER_TEMP\install.log" -Pattern "netsh advfirewall firewall add rule .* -> (\-?\d+)$"
+          if (-not $add -or $add.Matches[0].Groups[1].Value -ne "0") { Get-Content "$env:RUNNER_TEMP\install.log" -Tail 40; throw "netsh add rule did not exit 0" }
+          netsh advfirewall firewall show rule name="$Rule" | Out-String | Write-Host
+          if ($LASTEXITCODE -ne 0) { throw "firewall rule missing after install" }
+          # Reinstall must not duplicate the rule.
+          $p = Start-Process $Setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "reinstall exit $($p.ExitCode)" }
+          $n = (netsh advfirewall firewall show rule name="$Rule" | Select-String "^Rule Name:").Count
+          if ($n -ne 1) { throw "expected 1 firewall rule after reinstall, found $n" }
+          # Portable install into a fake OBS folder, next to the standard install:
+          # both rules must exist.
+          $Obs = "$env:RUNNER_TEMP\obs-portable"
+          New-Item -ItemType Directory -Force "$Obs\bin\64bit" | Out-Null
+          New-Item -ItemType File -Force "$Obs\bin\64bit\obs64.exe" | Out-Null
+          $p = Start-Process $Setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/PORTABLE=1","/OBSDIR=$Obs" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "portable install exit $($p.ExitCode)" }
+          foreach ($f in "obs-plugins\64bit\obs-overflow.dll","obs-plugins\64bit\overflow-helper.exe","data\obs-plugins\obs-overflow\locale\en-US.ini") {
+            if (-not (Test-Path "$Obs\$f")) { throw "portable file missing: $f" }
+          }
+          if (-not (Test-Path $Dll)) { throw "standard plugin lost after portable install" }
+          $n = (netsh advfirewall firewall show rule name="$Rule" | Select-String "^Rule Name:").Count
+          if ($n -ne 2) { throw "expected 2 firewall rules (standard + portable), found $n" }
+          # One uninstall removes both targets and both rules.
+          $Unins = (Get-ChildItem "$env:ProgramData\obs-studio\plugins\obs-overflow\unins*.exe" | Select-Object -First 1).FullName
+          $p = Start-Process $Unins -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "uninstall exit $($p.ExitCode)" }
+          if (Test-Path $Dll) { throw "plugin still present after uninstall" }
+          if (Test-Path "$Obs\obs-plugins\64bit\obs-overflow.dll") { throw "portable plugin still present after uninstall" }
+          netsh advfirewall firewall show rule name="$Rule" | Out-Null
+          if ($LASTEXITCODE -eq 0) { throw "firewall rule still present after uninstall" }
+          # That netsh call is meant to fail; do not let its code fail the step.
+          exit 0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: obs-overflow-windows-x64-installer
+          path: installer/obs-overflow-*-windows-x64-setup.exe
           if-no-files-found: error
 
   plugin-macos:

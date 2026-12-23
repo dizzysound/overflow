@@ -123,10 +123,11 @@ The Windows build is in production use. The macOS and Linux builds are newer;
 
 Download the file for your system from [Releases](../../releases), close OBS, then:
 
-- **Windows:** extract `obs-overflow-<version>-windows-x64.zip` into
-  `%ProgramData%\obs-studio\plugins\` (normally `C:\ProgramData\obs-studio\plugins\`), so that
-  `...\plugins\obs-overflow\bin\64bit\obs-overflow.dll` exists. Portable OBS uses a different
-  folder; see [`plugin/README.md`](plugin/README.md#windows).
+- **Windows:** run `obs-overflow-<version>-windows-x64-setup.exe`. It finds OBS (standard or
+  portable), installs the plugin, and adds a Windows Firewall rule for UDP 60000-60099 to the
+  helper. The installer is not code-signed yet, so SmartScreen may say "Windows protected your PC":
+  click **More info**, then **Run anyway**. The zip is still there if you prefer to install by
+  hand; see [`plugin/README.md`](plugin/README.md#windows). Releases up to 0.3.0 have only the zip.
 - **macOS:** unzip `obs-overflow-<version>-macos-universal.zip` (signed with a Developer ID and
   notarized by Apple, so macOS opens it without a warning) and move `obs-overflow.plugin` into
   `~/Library/Application Support/obs-studio/plugins/`. The `.pkg` installs to the same folder but is
