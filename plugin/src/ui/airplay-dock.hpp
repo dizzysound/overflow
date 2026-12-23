@@ -21,6 +21,7 @@ class QPoint;
 class QPushButton;
 class QTreeWidget;
 class QTreeWidgetItem;
+class UpdateBanner;
 
 class AirPlayDock : public QWidget {
 public:
@@ -50,6 +51,10 @@ public:
 	QLabel *status_label() const { return status_; }
 	QLabel *banner_label() const { return banner_; }
 	QLabel *count_label() const { return count_; }
+	UpdateBanner *update_banner() const { return update_banner_; }
+	// Starts the automatic update checks (a no-op until called, so tests
+	// never touch the network).
+	void start_update_checks();
 	// Test-only seam: builds a display row's context menu (with its
 	// confirmation dialogs wired up) without showing it, so UI tests can
 	// inspect and trigger its actions directly instead of driving the
@@ -79,5 +84,6 @@ private:
 	QPushButton *display_settings_ = nullptr; // enabled while a display row is selected
 	QTreeWidget *tree_ = nullptr;
 	QLabel *hint_ = nullptr;
+	UpdateBanner *update_banner_ = nullptr;
 	bool refreshing_ = false;
 };

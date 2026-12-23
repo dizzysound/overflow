@@ -12,11 +12,13 @@
 #include "airplay-dock.hpp"
 #include "display-settings-dialog.hpp"
 #include "global-settings-dialog.hpp"
+#include "update-banner.hpp"
 
 #include <QApplication>
 #include <QDir>
 #include <QPalette>
 #include <QPixmap>
+#include <QPushButton>
 #include <QStyleFactory>
 #include <QTreeWidget>
 
@@ -95,11 +97,19 @@ public:
 	}
 	bool can_remember_passwords() const override { return true; }
 	std::string diagnostics_report() const override { return {}; }
+	std::string count_text() const override { return "4 of 4 displays live"; }
+	std::string drop_banner() const override { return {}; }
+	bool drop_banner_is_notice() const override { return false; }
+	bool start_sync_test(const std::string &) override { return false; }
+	void stop_sync_test(const std::string &) override {}
+	airplay::SyncTestStatus sync_test_status(const std::string &) const override { return {}; }
+	std::string sync_test_delay_text(const std::string &) const override { return {}; }
+	std::string plugin_version() const override { return "0.3.0"; }
 	void set_display_enabled(const std::string &, bool) override {}
 	void set_location_enabled(const std::string &, bool) override {}
 	void rename_display(const std::string &, const std::string &) override {}
 	void update_display(const airplay::DisplaySettings &) override {}
-	void update_global(const airplay::GlobalSettings &) override {}
+	void update_global(const airplay::GlobalSettings &g) override { settings_.global = g; }
 	void add_display(const std::string &, const std::string &, int, const std::string &) override {}
 	void user_start() override {}
 	void user_stop() override {}
@@ -174,6 +184,18 @@ int main(int argc, char **argv)
 	}
 	ok &= save(dock, out + QStringLiteral("/dock.png"));
 
+	// The update notice, fed a sample reply instead of the network.
+	if (auto *banner = dock.update_banner()) {
+		banner->set_fetcher([](UpdateBanner::Reply reply) {
+			reply(true, R"([{"tag_name":"v0.4.0","draft":false,"prerelease":false,
+"body":"- Overflow now tells you in OBS when a new version is out.\n- Fewer dropouts on Wi-Fi TVs.","html_url":"https://github.com/dizzysound/overflow/releases/tag/v0.4.0"}])");
+		});
+		banner->check_now({});
+		banner->whats_new_button()->setChecked(true);
+		dock.resize(560, 640); // room for the notice above the full dock
+		ok &= save(dock, out + QStringLiteral("/dock-update.png"));
+	}
+
 	airplay::DisplaySettings display = backend.settings().displays.front();
 	display.wifi_tolerant = false;
 	display.volume_db.reset();
@@ -181,8 +203,9 @@ int main(int argc, char **argv)
 	display_dialog.adjustSize();
 	ok &= save(display_dialog, out + QStringLiteral("/display-settings.png"));
 
-	GlobalSettingsDialog global_dialog(backend.settings().global, backend.available_encoders());
-	global_dialog.adjustSize();
+	GlobalSettingsDialog global_dialog(backend.settings().global, backend.available_encoders(), nullptr, {},
+					   [](bool, std::function<void(QString)>) {}); // enables Check now
+	global_dialog.resize(490, 590); // adjustSize stops short of the wrapped note
 	ok &= save(global_dialog, out + QStringLiteral("/settings.png"));
 
 	return ok ? 0 : 1;

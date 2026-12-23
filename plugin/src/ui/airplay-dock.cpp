@@ -10,6 +10,7 @@
 #include "display-settings-dialog.hpp"
 #include "sync-test-dialog.hpp"
 #include "global-settings-dialog.hpp"
+#include "update-banner.hpp"
 
 #include <QAction>
 #include <QColor>
@@ -270,6 +271,8 @@ AirPlayDock::AirPlayDock(DockBackend *backend, QWidget *parent) : QWidget(parent
 
 	auto *layout = new QVBoxLayout(this);
 	layout->addWidget(banner_);
+	update_banner_ = new UpdateBanner(backend_);
+	layout->addWidget(update_banner_);
 	layout->addLayout(bar);
 	layout->addWidget(count_);
 	layout->addWidget(status_);
@@ -496,9 +499,24 @@ void AirPlayDock::open_sync_test(const std::string &device_id)
 void AirPlayDock::open_global_settings()
 {
 	GlobalSettingsDialog dialog(backend_->settings().global, backend_->available_encoders(), this,
-				    [this] { return backend_->diagnostics_report(); });
-	if (dialog.exec() == QDialog::Accepted)
-		backend_->update_global(dialog.result_settings());
+				    [this] { return backend_->diagnostics_report(); },
+				    [this](bool include_beta, std::function<void(QString)> done) {
+					    update_banner_->check_now(std::move(done), include_beta);
+				    });
+	if (dialog.exec() == QDialog::Accepted) {
+		airplay::GlobalSettings g = dialog.result_settings();
+		// A check may have finished while the dialog was open: keep its record.
+		const airplay::GlobalSettings &now = backend_->settings().global;
+		g.last_update_check = now.last_update_check;
+		g.skipped_update_version = now.skipped_update_version;
+		backend_->update_global(g);
+		update_banner_->refresh();
+	}
+}
+
+void AirPlayDock::start_update_checks()
+{
+	update_banner_->start_auto_checks();
 }
 
 void AirPlayDock::open_cant_see_tv()

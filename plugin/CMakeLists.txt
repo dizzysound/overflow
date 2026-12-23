@@ -55,6 +55,8 @@ target_sources(
     src/ui/cant-see-tv-dialog.cpp
     src/ui/cant-see-tv-dialog.hpp
     src/ui/network-probe.cpp
+    src/ui/update-banner.cpp
+    src/ui/update-banner.hpp
     src/ui/network-probe.hpp
 )
 

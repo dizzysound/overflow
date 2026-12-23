@@ -25,6 +25,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - Windows installer (`obs-overflow-<version>-windows-x64-setup.exe`). It finds standard or portable
   OBS Studio, installs the plugin, adds a Windows Firewall rule for UDP 60000-60099 to the helper,
   and removes both on uninstall. Not code-signed yet. The zip stays available.
+- Update notice in the Overflow dock. At OBS start, and then at most once a day, Overflow reads the public release list on GitHub. When a newer version exists, the dock shows "Overflow X.Y.Z is available" with What's new, Download, Skip this version and Later. It never opens a dialog and never installs anything. Settings > Advanced has Check for updates automatically (on), Include beta versions (off) and Check now. Nothing is sent except the plain GitHub request.
 
 ### Fixed
 

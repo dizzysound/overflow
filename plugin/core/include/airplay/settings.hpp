@@ -5,6 +5,7 @@
 // the receiver's device ID.
 #pragma once
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -81,6 +82,12 @@ struct GlobalSettings {
 	// When true, a display that drops also raises a desktop notification.
 	// Off by default: the dock banner is always shown.
 	bool notify_on_drop = false;
+	// In-app update notice (update_check.hpp). The check reads GitHub's public
+	// releases list; nothing is sent but that request.
+	bool check_updates = true;
+	bool include_beta = false;
+	std::string skipped_update_version; // persisted: "Skip this version"
+	int64_t last_update_check = 0;      // persisted: Unix seconds of the last automatic check
 };
 
 bool operator==(const DisplaySettings &a, const DisplaySettings &b);

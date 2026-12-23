@@ -910,6 +910,11 @@ bool Controller::can_remember_passwords() const
 	return secrets_->available();
 }
 
+std::string Controller::plugin_version() const
+{
+	return PLUGIN_VERSION;
+}
+
 std::string Controller::diagnostics_report() const
 {
 	std::ostringstream out;

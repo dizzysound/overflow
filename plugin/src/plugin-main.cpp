@@ -129,6 +129,7 @@ bool obs_module_load(void)
 			 });
 	obs_frontend_add_dock_by_id("obs-overflow-displays", "Overflow", dock);
 	g_dock = dock;
+	dock->start_update_checks();
 	obs_frontend_add_tools_menu_item("Overflow", show_airplay_dock, nullptr);
 	obs_frontend_add_tools_menu_item("Overflow: Save Diagnostic Log...", save_airplay_diagnostic_log, nullptr);
 

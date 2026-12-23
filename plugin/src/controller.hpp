@@ -68,6 +68,7 @@ public:
 	std::vector<std::string> scene_names() const override;
 	bool can_remember_passwords() const override;
 	std::string diagnostics_report() const override;
+	std::string plugin_version() const override;
 	void set_display_enabled(const std::string &device_id, bool enabled) override;
 	void set_location_enabled(const std::string &location, bool enabled) override;
 	void rename_display(const std::string &device_id, const std::string &name) override;
