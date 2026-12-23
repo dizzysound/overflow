@@ -97,7 +97,12 @@ public:
 	}
 	bool can_remember_passwords() const override { return true; }
 	std::string diagnostics_report() const override { return {}; }
-	std::vector<std::string> scene_names() const override { return {}; }
+	std::string count_text() const override { return "4 of 4 displays live"; }
+	std::string drop_banner() const override { return {}; }
+	bool start_sync_test(const std::string &) override { return false; }
+	void stop_sync_test(const std::string &) override {}
+	airplay::SyncTestStatus sync_test_status(const std::string &) const override { return {}; }
+	std::string sync_test_delay_text(const std::string &) const override { return {}; }
 	std::string plugin_version() const override { return "0.3.0"; }
 	void set_display_enabled(const std::string &, bool) override {}
 	void set_location_enabled(const std::string &, bool) override {}
