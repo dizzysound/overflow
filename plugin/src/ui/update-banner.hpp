@@ -37,9 +37,10 @@ public:
 	// only when a day has passed since the last one.
 	void start_auto_checks();
 	// The Check now button. done gets a one-line result for the settings dialog.
-	// include_beta is the dialog's checkbox, which is not saved yet.
+	// include_beta is the dialog's checkbox, which is not saved yet: it changes
+	// only the result line. The dock notice always follows the saved settings.
 	void check_now(std::function<void(QString)> done, std::optional<bool> include_beta = {});
-	// Re-applies the saved settings to a release already on screen.
+	// Re-applies the saved settings to the last reply.
 	void refresh();
 	// What the hourly timer does; public so tests can call it.
 	void auto_check_tick();
@@ -59,6 +60,7 @@ private:
 	void run_check(std::function<void(QString)> done, bool manual, std::optional<bool> include_beta = {});
 	void on_reply(bool ok, const std::string &body, bool manual, std::optional<bool> include_beta,
 		      const std::function<void(QString)> &done);
+	void select_release();
 	void update_visibility();
 	void fetch(Reply reply);
 
@@ -72,6 +74,7 @@ private:
 	QPushButton *skip_ = nullptr;
 	QPushButton *later_ = nullptr;
 	QPlainTextEdit *notes_ = nullptr;
+	std::string releases_; // the last usable reply
 	airplay::ReleaseInfo release_;
 	bool have_release_ = false;
 	bool checking_ = false;

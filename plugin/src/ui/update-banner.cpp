@@ -162,50 +162,57 @@ void UpdateBanner::fetch(Reply reply)
 void UpdateBanner::on_reply(bool ok, const std::string &body, bool manual, std::optional<bool> include_beta,
 			    const std::function<void(QString)> &done)
 {
-	airplay::ReleaseInfo info;
-	const bool have = ok && airplay::pick_latest_release(
-					 body, include_beta.value_or(backend_->settings().global.include_beta), &info);
 	if (ok) {
 		airplay::GlobalSettings g = backend_->settings().global;
 		g.last_update_check = QDateTime::currentSecsSinceEpoch();
 		backend_->update_global(g);
-	}
-	if (ok && !have)
-		have_release_ = false; // no eligible release now: drop a cached beta
-	if (have) {
-		release_ = info;
-		have_release_ = true;
+		releases_ = body;
+		select_release();
 		// An explicit "Check now" brings a postponed notice back.
-		if (manual)
+		if (manual && have_release_)
 			later_version_.clear();
 	}
 	update_visibility();
 	if (!done)
 		return;
-	airplay::Version current, latest;
-	const bool newer = have && airplay::parse_version(backend_->plugin_version(), &current) &&
-			   airplay::parse_version(release_.version, &latest) && airplay::compare_versions(latest, current) > 0;
-	if (!ok)
+	if (!ok) {
 		done(QStringLiteral("Could not reach GitHub. Try again later."));
-	else if (!have)
+		return;
+	}
+	// The answer is for what the dialog shows; the dock keeps the saved choice.
+	airplay::ReleaseInfo asked;
+	if (!airplay::pick_latest_release(body, include_beta.value_or(backend_->settings().global.include_beta),
+					  &asked)) {
 		done(QStringLiteral("No release information found."));
-	else if (!isHidden())
-		done(QStringLiteral("Overflow %1 is available. See the Overflow dock.").arg(QString::fromStdString(release_.version)));
-	else if (newer)
-		done(QStringLiteral("Overflow %1 is available. You skipped it or chose Later.")
-			     .arg(QString::fromStdString(release_.version)));
-	else
+		return;
+	}
+	airplay::Version current, latest;
+	const bool newer = airplay::parse_version(backend_->plugin_version(), &current) &&
+			   airplay::parse_version(asked.version, &latest) && airplay::compare_versions(latest, current) > 0;
+	const QString version = QString::fromStdString(asked.version);
+	if (!newer)
 		done(QStringLiteral("Overflow is up to date."));
+	else if (!airplay::update_banner_visible(current, asked, backend_->settings().global.skipped_update_version,
+						 later_version_))
+		done(QStringLiteral("Overflow %1 is available. You skipped it or chose Later.").arg(version));
+	else if (have_release_ && release_.version == asked.version)
+		done(QStringLiteral("Overflow %1 is available. See the Overflow dock.").arg(version));
+	else
+		done(QStringLiteral("Overflow %1 is available. Click OK to show it in the Overflow dock.").arg(version));
+}
+
+void UpdateBanner::select_release()
+{
+	airplay::ReleaseInfo info;
+	have_release_ = airplay::pick_latest_release(releases_, backend_->settings().global.include_beta, &info);
+	if (have_release_)
+		release_ = info;
 }
 
 void UpdateBanner::refresh()
 {
-	// Settings changed (for example Include beta versions): drop a cached
-	// release that the new settings exclude.
-	airplay::Version v;
-	if (have_release_ && !backend_->settings().global.include_beta &&
-	    (release_.prerelease || (airplay::parse_version(release_.version, &v) && !v.pre.empty())))
-		have_release_ = false;
+	// Settings changed (for example Include beta versions).
+	select_release();
 	update_visibility();
 }
 

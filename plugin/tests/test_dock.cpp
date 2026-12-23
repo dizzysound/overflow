@@ -1222,6 +1222,26 @@ TEST_CASE("update banner: Check now follows the unsaved beta checkbox")
 	CHECK_FALSE(backend.settings().global.include_beta); // saved only on OK
 }
 
+TEST_CASE("update banner: an unsaved beta check does not replace the notice until it is saved")
+{
+	FakeBackend backend;
+	AirPlayDock dock(&backend);
+	UpdateBanner *banner = dock.update_banner();
+	banner->set_fetcher(answer(true, R"([{"tag_name":"v0.5.0-beta.1","draft":false,"prerelease":true},)"
+					 R"({"tag_name":"v0.4.0","draft":false,"prerelease":false}])"));
+	banner->check_now({});
+	QString result;
+	banner->check_now([&](QString text) { result = text; }, true);
+	CHECK(banner->release().version == "0.4.0"); // as after Cancel
+	CHECK(result.contains(QStringLiteral("0.5.0-beta.1 is available. Click OK")));
+	backend.settings_.global.include_beta = true; // OK
+	banner->refresh();
+	CHECK(banner->release().version == "0.5.0-beta.1");
+	backend.settings_.global.include_beta = false;
+	banner->refresh();
+	CHECK(banner->release().version == "0.4.0");
+}
+
 TEST_CASE("update banner never opens a dialog or a window of its own")
 {
 	FakeBackend backend;
