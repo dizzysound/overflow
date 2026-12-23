@@ -69,40 +69,40 @@ GlobalSettingsDialog::GlobalSettingsDialog(const airplay::GlobalSettings &global
 	auto *adv_form = new QFormLayout(advanced);
 	encoder_ = new QComboBox;
 	encoder_->setObjectName(QStringLiteral("encoder"));
-	encoder_->addItem(QStringLiteral("Automatic (NVENC, AMF, Quick Sync, x264)"), QString());
+	encoder_->addItem(QStringLiteral("Automatic (recommended)"), QString());
 	for (const std::string &id : encoders)
 		encoder_->addItem(QString::fromStdString(id), QString::fromStdString(id));
 	if (!global.encoder_override.empty() &&
 	    std::find(encoders.begin(), encoders.end(), global.encoder_override) == encoders.end())
-		encoder_->addItem(QString::fromStdString(global.encoder_override + " (not available)"),
+		encoder_->addItem(QString::fromStdString(global.encoder_override + " (not available on this PC)"),
 				  QString::fromStdString(global.encoder_override));
 	encoder_->setCurrentIndex(std::max(0, encoder_->findData(QString::fromStdString(global.encoder_override))));
-	adv_form->addRow(QStringLiteral("Encoder"), encoder_);
+	adv_form->addRow(QStringLiteral("Video encoder"), encoder_);
 
 	latency_ = new QSpinBox;
 	latency_->setObjectName(QStringLiteral("latency"));
 	latency_->setRange(0, 2000);
 	latency_->setSingleStep(50);
 	latency_->setSuffix(QStringLiteral(" ms"));
-	latency_->setSpecialValueText(QStringLiteral("Auto (match OBS audio)"));
+	latency_->setSpecialValueText(QStringLiteral("Automatic (recommended)"));
 	latency_->setToolTip(QStringLiteral(
-		"Auto sets the TV delay to the smallest value that keeps audio in sync with OBS. Set a value to override it."));
+		"How long to hold the picture and sound back so they stay together. It applies to every TV that has no fixed delay of its own; a fixed delay on one TV takes precedence. Automatic picks the smallest delay that keeps sound in step with OBS. Only set a number if you were told to."));
 	latency_->setValue(global.target_latency_ms);
-	adv_form->addRow(QStringLiteral("Target latency"), latency_);
+	adv_form->addRow(QStringLiteral("Sound and picture delay"), latency_);
 
 	timing_ = new QComboBox;
 	timing_->setObjectName(QStringLiteral("timing"));
-	timing_->addItem(QStringLiteral("Automatic (PTP or NTP)"), static_cast<int>(TimingMode::Auto));
-	timing_->addItem(QStringLiteral("NTP for every display"), static_cast<int>(TimingMode::Ntp));
+	timing_->addItem(QStringLiteral("Automatic (recommended)"), static_cast<int>(TimingMode::Auto));
+	timing_->addItem(QStringLiteral("Simple clock for every TV (try if sound drifts)"), static_cast<int>(TimingMode::Ntp));
 	timing_->setCurrentIndex(timing_->findData(static_cast<int>(global.timing)));
-	adv_form->addRow(QStringLiteral("Timing"), timing_);
+	adv_form->addRow(QStringLiteral("Clock matching"), timing_);
 
-	eld_ = new QCheckBox(QStringLiteral("Use eld-encoder for receivers that only take AAC-ELD audio"));
+	eld_ = new QCheckBox(QStringLiteral("Support TVs that only accept small-format (AAC-ELD) sound"));
 	eld_->setObjectName(QStringLiteral("eld"));
 	eld_->setChecked(global.eld_encoder);
 	adv_form->addRow(eld_);
 
-	verbose_log_ = new QCheckBox(QStringLiteral("Verbose helper logging (for troubleshooting)"));
+	verbose_log_ = new QCheckBox(QStringLiteral("Detailed logging (for troubleshooting)"));
 	verbose_log_->setObjectName(QStringLiteral("verboseLog"));
 	verbose_log_->setChecked(global.verbose_helper_log);
 	adv_form->addRow(verbose_log_);
@@ -112,7 +112,7 @@ GlobalSettingsDialog::GlobalSettingsDialog(const airplay::GlobalSettings &global
 	notify_drop_->setChecked(global.notify_on_drop);
 	adv_form->addRow(notify_drop_);
 
-	auto *note = new QLabel(QStringLiteral("Changing latency, timing, eld-encoder or verbose helper logging restarts the helper."));
+	auto *note = new QLabel(QStringLiteral("Changing the delay, clock matching, small-format sound or detailed logging restarts Overflow's background program."));
 	note->setWordWrap(true);
 	adv_form->addRow(note);
 
