@@ -83,6 +83,14 @@ if(AIRPLAY_UI_TESTS)
     add_test(NAME ui-tests-cocoa COMMAND ui-tests "--test-case=*check box*")
     set_tests_properties(ui-tests-cocoa PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=cocoa" TIMEOUT 120)
   endif()
+
+  # The hotkey code against a stand-in for libobs (tests/fake_obs).
+  add_executable(remote-tests test_main.cpp test_remote_glue.cpp fake_obs/fake_obs.cpp ../src/remote.cpp ../src/remote.hpp)
+  set_target_properties(remote-tests PROPERTIES AUTOMOC ON)
+  target_include_directories(remote-tests PRIVATE fake_obs ../src)
+  target_include_directories(remote-tests SYSTEM PRIVATE third_party)
+  target_link_libraries(remote-tests PRIVATE airplay-core Qt6::Core Qt6::Widgets)
+  add_test(NAME remote-tests COMMAND remote-tests)
 endif()
 
 # Renders the dock and dialogs with sample rooms to PNG for the README (needs Qt 6):

@@ -133,8 +133,7 @@ bool obs_module_load(void)
 	obs_frontend_add_tools_menu_item("Overflow: Save Diagnostic Log...", save_airplay_diagnostic_log, nullptr);
 
 	g_remote = new RemoteGlue(*g_controller, config_path("hotkeys.json"), g_controller);
-	QObject::connect(g_controller, &Controller::rows_changed, g_remote, [] { g_remote->sync_display_hotkeys(); },
-			 Qt::QueuedConnection);
+	g_remote->follow(g_controller);
 	// Direct: runs inside the Start or Stop call, so RemoteControl can tell its own calls apart.
 	QObject::connect(g_controller, &Controller::output_requested, g_remote,
 			 [] { g_remote->note_external_output_change(); });
