@@ -46,6 +46,7 @@ struct Backend : DockBackend {
 	std::vector<std::string> scene_names() const override { return {}; }
 	bool can_remember_passwords() const override { return false; }
 	std::string diagnostics_report() const override { return {}; }
+	std::string plugin_version() const override { return {}; }
 	void set_display_enabled(const std::string &, bool) override {}
 	void set_location_enabled(const std::string &, bool) override {}
 	void rename_display(const std::string &, const std::string &) override {}
