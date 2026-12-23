@@ -146,12 +146,12 @@ int count_mdns_replies()
 	return static_cast<int>(seen.size());
 }
 
-// A TV with AirPlay on listens on TCP 7000. Connects and closes; sends nothing.
-Tri tv_answers(const std::string &ip)
+// A TV with AirPlay on listens on its AirPlay port. Connects and closes; sends nothing.
+Tri tv_answers(const std::string &ip, int port)
 {
 	QTcpSocket socket;
 	socket.setProxy(QNetworkProxy::NoProxy);
-	socket.connectToHost(QHostAddress(QString::fromStdString(ip)), 7000);
+	socket.connectToHost(QHostAddress(QString::fromStdString(ip)), static_cast<quint16>(port));
 	return socket.waitForConnected(2000) ? Tri::Yes : Tri::No;
 }
 
@@ -331,7 +331,8 @@ Tri linux_firewall_allows()
 
 } // namespace
 
-airplay::NetworkFacts probe_network(const std::string &ip, int displays_found, const std::string &helper_path)
+airplay::NetworkFacts probe_network(const std::string &ip, int displays_found, const std::string &helper_path,
+				    int tv_port)
 {
 	airplay::NetworkFacts f;
 #if defined(_WIN32)
@@ -351,7 +352,8 @@ airplay::NetworkFacts probe_network(const std::string &ip, int displays_found, c
 	if (!ip.empty() && airplay::parse_ipv4(ip, tv)) {
 		f.ip_given = true;
 		f.same_subnet = airplay::in_same_subnet(tv, ifs.nets);
-		f.tv_answers = tv_answers(ip);
+		f.tv_port = tv_port;
+		f.tv_answers = tv_answers(ip, tv_port > 0 ? tv_port : 7000);
 	}
 
 	f.mdns_replies = count_mdns_replies();
