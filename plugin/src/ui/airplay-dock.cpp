@@ -493,7 +493,9 @@ void AirPlayDock::open_global_settings()
 {
 	GlobalSettingsDialog dialog(backend_->settings().global, backend_->available_encoders(), this,
 				    [this] { return backend_->diagnostics_report(); },
-				    [this](std::function<void(QString)> done) { update_banner_->check_now(std::move(done)); });
+				    [this](bool include_beta, std::function<void(QString)> done) {
+					    update_banner_->check_now(std::move(done), include_beta);
+				    });
 	if (dialog.exec() == QDialog::Accepted) {
 		airplay::GlobalSettings g = dialog.result_settings();
 		// A check may have finished while the dialog was open: keep its record.

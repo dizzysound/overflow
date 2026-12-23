@@ -1101,6 +1101,25 @@ TEST_CASE("update banner: a failed automatic check is not repeated before a day 
 	CHECK(calls == 1);
 }
 
+TEST_CASE("update banner: Check now follows the unsaved beta checkbox")
+{
+	FakeBackend backend;
+	AirPlayDock dock(&backend);
+	UpdateBanner *banner = dock.update_banner();
+	banner->set_fetcher(answer(true, R"([{"tag_name":"v0.5.0-beta.1","draft":false,"prerelease":true,"html_url":"https://github.com/dizzysound/overflow/releases/tag/v0.5.0-beta.1"}])"));
+	bool asked = false;
+	GlobalSettingsDialog dialog(backend.settings().global, {"obs_x264"}, nullptr, {},
+				    [&](bool include_beta, std::function<void(QString)> done) {
+					    asked = include_beta;
+					    banner->check_now(std::move(done), include_beta);
+				    });
+	dialog.findChild<QCheckBox *>(QStringLiteral("includeBeta"))->setChecked(true);
+	dialog.findChild<QPushButton *>(QStringLiteral("checkNow"))->click();
+	CHECK(asked);
+	CHECK(dialog.findChild<QLabel *>(QStringLiteral("checkNowResult"))->text().contains(QStringLiteral("0.5.0-beta.1")));
+	CHECK_FALSE(backend.settings().global.include_beta); // saved only on OK
+}
+
 TEST_CASE("update banner never opens a dialog or a window of its own")
 {
 	FakeBackend backend;
@@ -1119,7 +1138,7 @@ TEST_CASE("global settings dialog: update options round-trip and Check now repor
 	g.skipped_update_version = "0.4.0";
 	g.last_update_check = 12345;
 	QString shown;
-	GlobalSettingsDialog dialog(g, {"obs_x264"}, nullptr, {}, [&](std::function<void(QString)> done) { done(QStringLiteral("Overflow is up to date.")); });
+	GlobalSettingsDialog dialog(g, {"obs_x264"}, nullptr, {}, [&](bool, std::function<void(QString)> done) { done(QStringLiteral("Overflow is up to date.")); });
 	CHECK(dialog.result_settings() == g);
 	auto *auto_check = dialog.findChild<QCheckBox *>(QStringLiteral("checkUpdates"));
 	REQUIRE(auto_check);

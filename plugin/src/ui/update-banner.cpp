@@ -109,12 +109,12 @@ void UpdateBanner::auto_check_tick()
 		run_check({}, false);
 }
 
-void UpdateBanner::check_now(std::function<void(QString)> done)
+void UpdateBanner::check_now(std::function<void(QString)> done, std::optional<bool> include_beta)
 {
-	run_check(std::move(done), true);
+	run_check(std::move(done), true, include_beta);
 }
 
-void UpdateBanner::run_check(std::function<void(QString)> done, bool manual)
+void UpdateBanner::run_check(std::function<void(QString)> done, bool manual, std::optional<bool> include_beta)
 {
 	if (checking_) {
 		if (done)
@@ -130,11 +130,11 @@ void UpdateBanner::run_check(std::function<void(QString)> done, bool manual)
 		backend_->update_global(g);
 	}
 	QPointer<UpdateBanner> self(this);
-	fetch([self, manual, done = std::move(done)](bool ok, std::string body) {
+	fetch([self, manual, include_beta, done = std::move(done)](bool ok, std::string body) {
 		if (!self)
 			return;
 		self->checking_ = false;
-		self->on_reply(ok, body, manual, done);
+		self->on_reply(ok, body, manual, include_beta, done);
 	});
 }
 
@@ -159,10 +159,12 @@ void UpdateBanner::fetch(Reply reply)
 	});
 }
 
-void UpdateBanner::on_reply(bool ok, const std::string &body, bool manual, const std::function<void(QString)> &done)
+void UpdateBanner::on_reply(bool ok, const std::string &body, bool manual, std::optional<bool> include_beta,
+			    const std::function<void(QString)> &done)
 {
 	airplay::ReleaseInfo info;
-	const bool have = ok && airplay::pick_latest_release(body, backend_->settings().global.include_beta, &info);
+	const bool have = ok && airplay::pick_latest_release(
+					 body, include_beta.value_or(backend_->settings().global.include_beta), &info);
 	if (ok) {
 		airplay::GlobalSettings g = backend_->settings().global;
 		g.last_update_check = QDateTime::currentSecsSinceEpoch();

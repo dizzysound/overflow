@@ -24,7 +24,7 @@ public:
 	// keep an unchanged round trip.
 	GlobalSettingsDialog(const airplay::GlobalSettings &global, const std::vector<std::string> &encoders,
 			     QWidget *parent = nullptr, std::function<std::string()> diagnostics = {},
-			     std::function<void(std::function<void(QString)>)> check_now = {});
+			     std::function<void(bool, std::function<void(QString)>)> check_now = {});
 	airplay::GlobalSettings result_settings() const;
 
 private:
@@ -32,7 +32,7 @@ private:
 
 	airplay::GlobalSettings original_;
 	std::function<std::string()> diagnostics_;
-	std::function<void(std::function<void(QString)>)> check_now_;
+	std::function<void(bool, std::function<void(QString)>)> check_now_;
 	QComboBox *track_ = nullptr;
 	QComboBox *preset_ = nullptr;
 	QComboBox *encoder_ = nullptr;

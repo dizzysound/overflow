@@ -28,7 +28,7 @@ using airplay::TimingMode;
 GlobalSettingsDialog::GlobalSettingsDialog(const airplay::GlobalSettings &global,
 					   const std::vector<std::string> &encoders, QWidget *parent,
 					   std::function<std::string()> diagnostics,
-					   std::function<void(std::function<void(QString)>)> check_now)
+					   std::function<void(bool, std::function<void(QString)>)> check_now)
 	: QDialog(parent), original_(global), diagnostics_(std::move(diagnostics)), check_now_(std::move(check_now))
 {
 	setWindowTitle(QStringLiteral("Overflow settings"));
@@ -146,7 +146,7 @@ GlobalSettingsDialog::GlobalSettingsDialog(const airplay::GlobalSettings &global
 		check_result->setText(QStringLiteral("Checking..."));
 		QPointer<QLabel> label(check_result);
 		QPointer<QPushButton> button(check_btn);
-		check_now_([label, button](QString text) {
+		check_now_(include_beta_->isChecked(), [label, button](QString text) {
 			if (label)
 				label->setText(text);
 			if (button)

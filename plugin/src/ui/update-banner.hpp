@@ -15,6 +15,7 @@
 #include <QString>
 
 #include <functional>
+#include <optional>
 #include <string>
 
 class QLabel;
@@ -36,7 +37,8 @@ public:
 	// only when a day has passed since the last one.
 	void start_auto_checks();
 	// The Check now button. done gets a one-line result for the settings dialog.
-	void check_now(std::function<void(QString)> done);
+	// include_beta is the dialog's checkbox, which is not saved yet.
+	void check_now(std::function<void(QString)> done, std::optional<bool> include_beta = {});
 	// Re-applies the saved settings to a release already on screen.
 	void refresh();
 	// What the hourly timer does; public so tests can call it.
@@ -54,8 +56,9 @@ public:
 	const airplay::ReleaseInfo &release() const { return release_; }
 
 private:
-	void run_check(std::function<void(QString)> done, bool manual);
-	void on_reply(bool ok, const std::string &body, bool manual, const std::function<void(QString)> &done);
+	void run_check(std::function<void(QString)> done, bool manual, std::optional<bool> include_beta = {});
+	void on_reply(bool ok, const std::string &body, bool manual, std::optional<bool> include_beta,
+		      const std::function<void(QString)> &done);
 	void update_visibility();
 	void fetch(Reply reply);
 
