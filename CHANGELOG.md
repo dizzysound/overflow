@@ -5,6 +5,11 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-23
+
+Upgrade note: 0.3.0 has no update notice, so install this version by hand. Later versions show in the
+dock.
+
 ### Added
 
 - **Test this TV.** Right-click a display in the dock and choose "Test this TV..." to send that one
