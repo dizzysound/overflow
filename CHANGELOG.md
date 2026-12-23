@@ -17,9 +17,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
   all, stop all, per-display on and off, per-location on and off, and a read-only status. See
   "Remote control" in the README.
 - Each release gets a `SHA256SUMS` file covering every asset.
-- A red banner in the dock names a display that stopped getting the stream and says why, and a
-  count shows how many selected displays are live. A display that CeilingGuard reconnects shows as
-  a short "reconnecting" notice. Optional desktop notification (Settings, Advanced; off by default).
+- A red banner in the dock names a display that stopped getting the stream and says why (in plain
+  words for a refused or unanswered connection; the log keeps the full error), and a count shows how
+  many selected displays are live. A display that CeilingGuard reconnects shows as a short amber
+  "reconnecting" notice. Optional desktop notification (Settings, Advanced; off by default).
 
 ### Changed
 
