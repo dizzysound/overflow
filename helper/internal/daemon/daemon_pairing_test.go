@@ -494,6 +494,48 @@ func TestAsyncConnectFailureIsReportedByStatus(t *testing.T) {
 	}
 }
 
+func TestSnapshotKeepsEachTargetsFailure(t *testing.T) {
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("reserve port: %v", err)
+	}
+	port := listener.Addr().(*net.TCPAddr).Port
+	if err := listener.Close(); err != nil {
+		t.Fatalf("close reserved port: %v", err)
+	}
+	d, err := New(Config{
+		CredBackend: "file",
+		CredFile:    t.TempDir() + "/credentials.json",
+		NoAudio:     true,
+	})
+	if err != nil {
+		t.Fatalf("create daemon: %v", err)
+	}
+
+	// Two names for the same closed port are two targets that both fail.
+	targets := []string{"127.0.0.1", "localhost"}
+	for _, target := range targets {
+		if resp := d.handleConnect(Request{Cmd: "connect", Target: target, Port: port}); !resp.OK {
+			t.Fatalf("queue connection to %s: %+v", target, resp)
+		}
+	}
+	d.streamWorkers.Wait()
+
+	failures := d.Snapshot().TargetErrors
+	for _, target := range targets {
+		if !strings.HasPrefix(failures[target], target+": ") {
+			t.Fatalf("failure for %s missing: %q", target, failures)
+		}
+	}
+	d.mu.Lock()
+	d.clearLastErrorForTargetLocked(targets[0])
+	d.mu.Unlock()
+	failures = d.Snapshot().TargetErrors
+	if failures[targets[0]] != "" || failures[targets[1]] == "" {
+		t.Fatalf("clearing one target changed the wrong entry: %q", failures)
+	}
+}
+
 func TestAcceptedCredentialClearsPreviousAsyncError(t *testing.T) {
 	const target = "192.0.2.10"
 	credentialCh := make(chan string, 1)
@@ -561,6 +603,10 @@ func TestFullPairingKindForcesPINOnlyWhenTrustMaterialIsMissing(t *testing.T) {
 		{name: "modern password, trust present: transient", info: &airplay.ReceiverInfo{Features: modernFeature, StatusFlags: passwordFlag}},
 		{name: "modern password, no trust: forced PIN", info: &airplay.ReceiverInfo{Features: modernFeature, StatusFlags: passwordFlag}, need: true, want: forcedFullPairing},
 		{name: "modern password+PIN, no trust: forced PIN", info: &airplay.ReceiverInfo{Features: modernFeature, StatusFlags: passwordFlag | pinFlag}, need: true, want: forcedFullPairing},
+		{name: "password+PIN, not a Mac: transient first", info: &airplay.ReceiverInfo{Model: "AppleTV14,1", Features: modernFeature, StatusFlags: passwordFlag | pinFlag}},
+		{name: "password+PIN Mac: forced PIN", info: &airplay.ReceiverInfo{Model: "Mac14,2", Features: modernFeature, StatusFlags: passwordFlag | pinFlag}, want: forcedFullPairing},
+		{name: "password+PIN iMac: forced PIN", info: &airplay.ReceiverInfo{Model: "iMac21,1", Features: modernFeature, StatusFlags: passwordFlag | pinFlag}, want: forcedFullPairing},
+		{name: "password-only Mac: transient", info: &airplay.ReceiverInfo{Model: "Mac14,2", Features: modernFeature, StatusFlags: passwordFlag}},
 		{name: "modern open, no trust: forced PIN", info: &airplay.ReceiverInfo{Features: modernFeature}, need: true, want: forcedFullPairing},
 		{name: "modern PIN, no trust: PIN path", info: &airplay.ReceiverInfo{Features: modernFeature, StatusFlags: pinFlag}, need: true, want: CredentialKindPIN},
 		{name: "legacy password, no trust: password path", info: &airplay.ReceiverInfo{Features: legacyFeature, StatusFlags: passwordFlag}, need: true, want: CredentialKindPassword},

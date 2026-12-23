@@ -161,6 +161,12 @@ func (i *ReceiverInfo) RequiresPINPairing() bool {
 	return i != nil && i.StatusFlags&statusFlagPINRequiredForPairing != 0
 }
 
+// IsMac reports whether the receiver is a Mac, from its model identifier
+// (Mac14,2, MacBookPro18,1, Macmini9,1, iMac21,1).
+func (i *ReceiverInfo) IsMac() bool {
+	return i != nil && (strings.HasPrefix(i.Model, "Mac") || strings.HasPrefix(i.Model, "iMac"))
+}
+
 // RequiredPairingCredential resolves the receiver's password and PIN flags
 // against its pairing generation. Some modern receivers advertise both: the
 // fixed password takes precedence for the user-facing prompt, but is retained

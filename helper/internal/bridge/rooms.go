@@ -1,7 +1,9 @@
 package bridge
 
 import (
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -37,10 +39,11 @@ type StreamStatus struct {
 }
 
 type Snapshot struct {
-	Devices         []Device
-	Streams         []StreamStatus
-	LastError       string
-	LastErrorTarget string
+	Devices []Device
+	Streams []StreamStatus
+	// TargetErrors holds each receiver's latest stream failure, keyed by IP, so
+	// one receiver's failure cannot hide another's requested wait.
+	TargetErrors map[string]string
 }
 
 type ActionKind int
@@ -84,6 +87,38 @@ type RoomEvent struct {
 }
 
 var backoffSchedule = []time.Duration{time.Second, 2 * time.Second, 5 * time.Second, 10 * time.Second}
+
+// retryDelayPattern matches the pairing error the helper reports when a
+// receiver asks for a pair-setup wait longer than the helper will block for.
+var retryDelayPattern = regexp.MustCompile(`RetryDelay (\d+)s`)
+
+// receiverRetryDelay returns how long the receiver asked us to wait before
+// pairing again, or 0 if msg carries no such request. The receiver refuses every
+// pair-setup attempt before then, so the next attempt must wait it out rather
+// than follow the 1-10 s backoff schedule. ok is false when the requested wait is longer than
+// maxReceiverRetryDelay; automatic reconnect must then stop.
+func receiverRetryDelay(msg string) (delay time.Duration, ok bool) {
+	m := retryDelayPattern.FindStringSubmatch(msg)
+	if m == nil {
+		return 0, true
+	}
+	secs, err := strconv.ParseUint(m[1], 10, 64)
+	if err != nil || secs > uint64(maxReceiverRetryDelay/time.Second) {
+		return 0, false
+	}
+	if secs == 0 {
+		return 0, true
+	}
+	return time.Duration(secs)*time.Second + receiverRetryMargin, true
+}
+
+// maxReceiverRetryDelay is the longest receiver-requested wait we schedule. The
+// receiver sends up to 64 bits of seconds, more than a time.Duration can hold.
+const maxReceiverRetryDelay = 24 * time.Hour
+
+// receiverRetryMargin is added to a receiver's requested wait so we do not
+// arrive just before its lockout ends.
+const receiverRetryMargin = 5 * time.Second
 
 // receiverRejectionSuffix is appended to the reported error when a room is
 // failed because of a receiver rejection rather than an ordinary drop, so the
@@ -158,6 +193,7 @@ type room struct {
 	notedErr       string
 	attempts       int
 	retryAt        time.Time
+	cooldownUntil  time.Time // receiver-requested wait; no automatic connect before it, even after rediscovery
 	volumeDB       *float64
 	audioOff       bool   // set_displays audio:false: this display streams video only
 	wifiTolerant   bool   // set_displays wifi_tolerant:true: longer relay budget
@@ -314,11 +350,13 @@ func (m *Manager) AudioFormat(deviceID string) string {
 	return ""
 }
 
-// Reconnect retries a failed or retrying room on the next Step.
+// Reconnect retries a failed or retrying room on the next Step. The operator
+// asked for it, so it also overrides a receiver's requested wait.
 func (m *Manager) Reconnect(deviceID string) {
 	if r, ok := m.rooms[deviceID]; ok && (r.state == RoomFailed || r.state == RoomRetrying) {
 		r.state = RoomOffline
 		r.attempts = 0
+		r.cooldownUntil = time.Time{}
 	}
 }
 
@@ -337,6 +375,7 @@ func (m *Manager) Restart(deviceID string) {
 	r.state = RoomOffline
 	r.restarting = true
 	r.attempts = 0
+	r.cooldownUntil = time.Time{}
 	r.errMsg, r.notedErr, r.credKind = "", "", ""
 	r.audio, r.audioReason = "", ""
 }
@@ -472,12 +511,17 @@ func (m *Manager) Step(now time.Time, snap Snapshot) ([]Action, []RoomEvent) {
 			// Synchronous error (notedErr) is more specific than daemon's last asynchronous error.
 			if r.notedErr != "" {
 				r.errMsg = r.notedErr
-			} else if snap.LastError != "" && snap.LastErrorTarget == r.ip {
-				r.errMsg = snap.LastError
+			} else if msg := snap.TargetErrors[r.ip]; msg != "" {
+				r.errMsg = msg
 			}
 			r.notedErr = ""
-			if r.autoReconnect && !isReceiverRejection(r.errMsg) {
+			cooldown, waitable := receiverRetryDelay(r.errMsg)
+			if cooldown > 0 {
+				r.cooldownUntil = now.Add(cooldown)
+			}
+			if r.autoReconnect && waitable && !isReceiverRejection(r.errMsg) {
 				wait := backoffSchedule[min(r.attempts, len(backoffSchedule)-1)]
+				wait = max(wait, cooldown)
 				r.attempts++
 				r.state, r.retryAt = RoomRetrying, now.Add(wait)
 			} else {
@@ -493,6 +537,9 @@ func (m *Manager) Step(now time.Time, snap Snapshot) ([]Action, []RoomEvent) {
 		case r.state == RoomRetrying && !now.Before(r.retryAt) && r.ip != "":
 			acts = append(acts, Action{Kind: ActionConnect, DeviceID: id, IP: r.ip, Port: r.port, VolumeDB: copyVolume(r.volumeDB), Audio: audioOverride(r.audioOff), WifiTolerant: r.wifiTolerant, LatencyMs: r.latencyMs, LeadHeadroomMs: r.leadHeadroomMs, AudioFormat: r.audioFormat})
 			r.state = RoomConnecting
+		case r.state == RoomOffline && r.ip != "" && now.Before(r.cooldownUntil):
+			// Rediscovered during the receiver's requested wait: keep waiting.
+			r.state, r.retryAt = RoomRetrying, r.cooldownUntil
 		case r.state == RoomOffline && r.ip != "":
 			acts = append(acts, Action{Kind: ActionConnect, DeviceID: id, IP: r.ip, Port: r.port, VolumeDB: copyVolume(r.volumeDB), Audio: audioOverride(r.audioOff), WifiTolerant: r.wifiTolerant, LatencyMs: r.latencyMs, LeadHeadroomMs: r.leadHeadroomMs, AudioFormat: r.audioFormat})
 			r.state = RoomConnecting

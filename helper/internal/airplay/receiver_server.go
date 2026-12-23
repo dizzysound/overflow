@@ -45,6 +45,8 @@ const (
 // ReceiverAuthMode controls which stages require the single configured Code.
 // PIN advertises an on-screen code; password modes advertise a configured
 // password instead. Combined requires that password for pair-setup and Digest.
+// PINDigest advertises both, as a Mac does: Code is the on-screen pairing PIN
+// and DigestPassword is the separate playback password.
 type ReceiverAuthMode string
 
 const (
@@ -53,6 +55,8 @@ const (
 	ReceiverAuthPassword ReceiverAuthMode = "password"
 	ReceiverAuthDigest   ReceiverAuthMode = "digest"
 	ReceiverAuthCombined ReceiverAuthMode = "combined"
+
+	ReceiverAuthPINDigest ReceiverAuthMode = "pin-digest"
 )
 
 // ReceiverConfig configures the in-repository AirPlay receiver. It is intended
@@ -63,10 +67,15 @@ type ReceiverConfig struct {
 	Profile       ReceiverProfile
 	Auth          ReceiverAuthMode
 	Code          string
+	// DigestPassword is the playback password for ReceiverAuthPINDigest only.
+	DigestPassword string
 	// HidePasswordStatus keeps configured password/Digest authentication active
 	// while omitting the password-required bit from /info. Some legacy receivers
 	// reveal that requirement only by challenging the first session request.
 	HidePasswordStatus bool
+	// SkipDigestChallenge advertises the password bit but never challenges, as
+	// a Mac14,2 paired with its on-screen code does.
+	SkipDigestChallenge bool
 	// OmitCombinedInfo accepts combinedGetInfoWithControlSetup but omits the
 	// optional nested info dictionary. It exercises the sender's post-session
 	// GET /info compatibility fallback.
@@ -267,12 +276,15 @@ func NewReceiverServer(cfg ReceiverConfig) (*ReceiverServer, error) {
 	if cfg.ScreenAudioCodec != 0 {
 		profile.audioCodec = cfg.ScreenAudioCodec
 	}
+	if (cfg.DigestPassword != "") != (cfg.Auth == ReceiverAuthPINDigest) {
+		return nil, fmt.Errorf("receiver digest password is required by auth mode %q and unused by the others", ReceiverAuthPINDigest)
+	}
 	switch cfg.Auth {
 	case ReceiverAuthNone:
 		if cfg.Code != "" {
 			return nil, fmt.Errorf("receiver code requires an auth mode")
 		}
-	case ReceiverAuthPIN, ReceiverAuthPassword, ReceiverAuthDigest, ReceiverAuthCombined:
+	case ReceiverAuthPIN, ReceiverAuthPassword, ReceiverAuthDigest, ReceiverAuthCombined, ReceiverAuthPINDigest:
 		if cfg.Code == "" {
 			return nil, fmt.Errorf("receiver auth mode %q requires a non-empty code", cfg.Auth)
 		}
@@ -302,7 +314,7 @@ func NewReceiverServer(cfg ReceiverConfig) (*ReceiverServer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("generate receiver identity: %w", err)
 	}
-	digestPassword := ""
+	digestPassword := cfg.DigestPassword
 	if cfg.Auth == ReceiverAuthDigest || cfg.Auth == ReceiverAuthCombined {
 		digestPassword = cfg.Code
 	}
@@ -619,7 +631,8 @@ const (
 func (s *ReceiverServer) serveControlConnection(conn net.Conn) error {
 	defer conn.Close()
 	pairingCode := ""
-	if s.cfg.Auth == ReceiverAuthPIN || s.cfg.Auth == ReceiverAuthPassword || s.cfg.Auth == ReceiverAuthCombined {
+	if s.cfg.Auth == ReceiverAuthPIN || s.cfg.Auth == ReceiverAuthPassword || s.cfg.Auth == ReceiverAuthCombined ||
+		s.cfg.Auth == ReceiverAuthPINDigest {
 		pairingCode = s.cfg.Code
 	}
 	pairing, err := newReceiverPairingState(receiverPairingConfig{
@@ -779,7 +792,7 @@ func (c *receiverConnection) dispatch(request receiverRequest) (receiverResponse
 
 	case request.method == "POST" && path == "/pair-pin-start":
 		s.stats.pinStarts.Add(1)
-		if s.cfg.Auth != ReceiverAuthPIN {
+		if s.cfg.Auth != ReceiverAuthPIN && s.cfg.Auth != ReceiverAuthPINDigest {
 			return receiverResponse{status: 453}, nil
 		}
 		s.cfg.Logger.Printf("[RECEIVER] pairing code: %s", s.cfg.Code)
@@ -936,7 +949,7 @@ func requestPath(uri string) string {
 }
 
 func (c *receiverConnection) authorize(request receiverRequest) bool {
-	if c.server.digest == nil || !c.server.digest.enabled() {
+	if c.server.cfg.SkipDigestChallenge || c.server.digest == nil || !c.server.digest.enabled() {
 		return true
 	}
 	return c.server.digest.authorize(request.method, request.uri, request.headers["authorization"])
@@ -953,11 +966,11 @@ func (s *ReceiverServer) infoPlist(sessionPrepared bool) ([]byte, error) {
 
 func (s *ReceiverServer) info(sessionPrepared bool) map[string]any {
 	statusFlags := uint64(4)
-	if s.cfg.Auth == ReceiverAuthPIN {
+	if s.cfg.Auth == ReceiverAuthPIN || s.cfg.Auth == ReceiverAuthPINDigest {
 		statusFlags |= statusFlagPINRequiredForPairing
 	}
 	if !s.cfg.HidePasswordStatus &&
-		(s.cfg.Auth == ReceiverAuthPassword || s.cfg.Auth == ReceiverAuthDigest || s.cfg.Auth == ReceiverAuthCombined) {
+		(s.cfg.Auth == ReceiverAuthPassword || s.cfg.Auth == ReceiverAuthDigest || s.cfg.Auth == ReceiverAuthCombined || s.cfg.Auth == ReceiverAuthPINDigest) {
 		statusFlags |= statusFlagPasswordRequired
 	}
 	info := map[string]any{

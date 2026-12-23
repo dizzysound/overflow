@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"maps"
 	"time"
 
 	"doubletake/internal/airplay"
@@ -63,10 +64,11 @@ func (d *Daemon) HandleRequest(req Request) Response {
 
 // Snapshot is a consistent view of discovery and stream state.
 type Snapshot struct {
-	Devices         []DeviceInfo
-	Streams         []StreamInfo
-	LastError       string
-	LastErrorTarget string
+	Devices []DeviceInfo
+	Streams []StreamInfo
+	// TargetErrors holds each target's latest stream failure, keyed by IP. An
+	// entry stays until that target is retried.
+	TargetErrors map[string]string
 }
 
 func (d *Daemon) Snapshot() Snapshot {
@@ -74,10 +76,9 @@ func (d *Daemon) Snapshot() Snapshot {
 	defer d.mu.Unlock()
 	resp := d.statusResponseLocked(true, "")
 	return Snapshot{
-		Devices:         toDeviceInfos(d.devices),
-		Streams:         resp.Streams,
-		LastError:       d.lastError,
-		LastErrorTarget: d.lastErrorTarget,
+		Devices:      toDeviceInfos(d.devices),
+		Streams:      resp.Streams,
+		TargetErrors: maps.Clone(d.targetErrors),
 	}
 }
 
