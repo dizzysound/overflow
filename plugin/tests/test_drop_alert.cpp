@@ -146,16 +146,15 @@ TEST_CASE("DropTracker: a refused or timed-out connection gets a plain reason, t
 {
 	const std::string refused = "the TV refused the connection. Check that AirPlay is on.";
 	const std::string silent = "the TV did not answer. Check its power and network.";
+	const std::string at = "retrying: connect to 192.0.2.4:7000 failed: ";
 	const std::pair<std::string, std::string> cases[] = {
-		{"retrying: 192.0.2.4: connect to 192.0.2.4:7102 failed: dial tcp 192.0.2.4:7102: connect: connection refused",
-		 refused},
-		{"retrying: connectex: No connection could be made because the target machine actively refused it.",
-		 refused},
-		{"retrying: dial tcp 192.0.2.4:7000: i/o timeout", silent},
-		{"retrying: dial tcp 192.0.2.4:7000: connect: connection timed out", silent},
-		{"retrying: connectex: A connection attempt failed because the connected party did not properly respond",
+		{at + "dial 192.0.2.4:7000: dial tcp 192.0.2.4:7000: connect: connection refused", refused},
+		{at + "connectex: No connection could be made because the target machine actively refused it.", refused},
+		{at + "dial tcp 192.0.2.4:7000: i/o timeout", silent},
+		{at + "dial tcp 192.0.2.4:7000: connect: connection timed out", silent},
+		{at + "connectex: A connection attempt failed because the connected party did not properly respond",
 		 silent},
-		{"retrying: context deadline exceeded", silent},
+		{at + "context deadline exceeded", silent},
 	};
 	for (const auto &[raw, plain] : cases) {
 		DropTracker t;
@@ -168,14 +167,21 @@ TEST_CASE("DropTracker: a refused or timed-out connection gets a plain reason, t
 	}
 }
 
-TEST_CASE("DropTracker: a receiver rejection keeps its restart instruction")
+TEST_CASE("DropTracker: an answer from the receiver keeps its own text")
 {
-	DropTracker t;
-	t.update({row("a", "Lobby", "live")}, true);
-	DisplayRow r = row("a", "Lobby", "failed", "failed: FairPlay setup failed: i/o timeout");
-	r.needs_receiver_restart = true;
-	t.update({r}, true);
-	CHECK(t.banner_text() == "Lobby stopped getting the stream: failed: FairPlay setup failed: i/o timeout");
+	// No restart flag: with auto-reconnect off the helper does not mark a rejection.
+	const std::string cases[] = {
+		"failed: FairPlay setup failed: i/o timeout",
+		"failed: FairPlay setup failed: HTTP 403 (body: timed out)",
+		"failed: connect to 192.0.2.4:7000 failed: HTTP 403 (body: request timed out)",
+		"retrying: mirror setup failed: dial event channel 192.0.2.4:5000: connect: connection refused",
+	};
+	for (const std::string &raw : cases) {
+		DropTracker t;
+		t.update({row("a", "Lobby", "live")}, true);
+		t.update({row("a", "Lobby", "failed", raw)}, true);
+		CHECK(t.banner_text() == "Lobby stopped getting the stream: " + raw);
+	}
 }
 
 TEST_CASE("DropTracker: the banner is a notice only while nothing has dropped")

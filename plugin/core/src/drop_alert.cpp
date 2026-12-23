@@ -12,10 +12,14 @@ namespace {
 constexpr const char *kSkipState = "off on this scene";
 
 // A refused or unanswered connection reaches us as a raw socket error (Unix or
-// Windows wording). Say it in plain words; anything else passes through.
+// Windows wording). Say it in plain words. Only the helper's connect stage
+// counts, and never with an HTTP status: there the receiver did answer, and its
+// own words matter (a rejection). Anything else passes through.
 std::string plain_reason(const std::string &text)
 {
 	const auto has = [&](const char *s) { return text.find(s) != std::string::npos; };
+	if (!has("connect to ") || has("HTTP "))
+		return text;
 	if (has("connection refused") || has("actively refused"))
 		return "the TV refused the connection. Check that AirPlay is on.";
 	if (has("i/o timeout") || has("timed out") || has("did not properly respond") || has("deadline exceeded"))
@@ -81,9 +85,7 @@ std::vector<DroppedDisplay> DropTracker::update(const std::vector<DisplayRow> &r
 			if (was_live_.count(row.device_id) == 0)
 				continue; // never came up this run: still connecting or waiting for a code
 			const std::string status = status_of(row);
-			// A receiver rejection keeps its own text: it says to restart the receiver.
-			DroppedDisplay d{row.device_id, row.display_name,
-					 row.needs_receiver_restart ? status : plain_reason(status), status};
+			DroppedDisplay d{row.device_id, row.display_name, plain_reason(status), status};
 			dropped.push_back(d);
 			const bool known = std::any_of(dropped_.begin(), dropped_.end(), [&](const DroppedDisplay &o) {
 				return o.device_id == d.device_id;
