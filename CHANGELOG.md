@@ -13,6 +13,14 @@ and versions follow [Semantic Versioning](https://semver.org/).
   stream. The dialog shows the TV delay Overflow is using for that display and where to change it.
   The test is off until you press Start test, and ends by itself after 30 seconds, when you press
   Stop test, or when you close the dialog. Not yet checked on a live receiver.
+- Each release gets a `SHA256SUMS` file covering every asset.
+- A red banner in the dock names a display that stopped getting the stream and says why, and a
+  count shows how many selected displays are live. A display that CeilingGuard reconnects shows as
+  a short "reconnecting" notice. Optional desktop notification (Settings, Advanced; off by default).
+
+### Changed
+
+- The README install text says the macOS `.zip` is notarized and the `.pkg` is not signed.
 
 ## [0.3.0] - 2026-12-16
 

@@ -47,6 +47,8 @@ public:
 	QPushButton *start_stop_button() const { return start_stop_; }
 	QPushButton *display_settings_button() const { return display_settings_; }
 	QLabel *status_label() const { return status_; }
+	QLabel *banner_label() const { return banner_; }
+	QLabel *count_label() const { return count_; }
 	// Test-only seam: builds a display row's context menu (with its
 	// confirmation dialogs wired up) without showing it, so UI tests can
 	// inspect and trigger its actions directly instead of driving the
@@ -68,6 +70,8 @@ private:
 
 	DockBackend *backend_;
 	QLabel *status_ = nullptr;
+	QLabel *banner_ = nullptr; // a display dropped or is reconnecting; hidden when all is well
+	QLabel *count_ = nullptr;  // "2 of 3 displays live"
 	QPushButton *start_stop_ = nullptr;
 	QPushButton *display_settings_ = nullptr; // enabled while a display row is selected
 	QTreeWidget *tree_ = nullptr;

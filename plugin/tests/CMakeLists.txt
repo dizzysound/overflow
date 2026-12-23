@@ -40,6 +40,7 @@ target_sources(core-tests PRIVATE test_live_lead.cpp)
 target_sources(core-tests PRIVATE test_ceiling_guard.cpp)
 target_sources(core-tests PRIVATE test_run_leads.cpp)
 target_sources(core-tests PRIVATE test_viewmodel.cpp)
+target_sources(core-tests PRIVATE test_drop_alert.cpp)
 target_sources(core-tests PRIVATE test_media_queue.cpp)
 target_sources(core-tests PRIVATE test_supervisor.cpp)
 

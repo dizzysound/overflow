@@ -78,11 +78,18 @@ Download the file for your system from [Releases](../../releases), close OBS, th
   `%ProgramData%\obs-studio\plugins\` (normally `C:\ProgramData\obs-studio\plugins\`), so that
   `...\plugins\obs-overflow\bin\64bit\obs-overflow.dll` exists. Portable OBS uses a different
   folder; see [`plugin/README.md`](plugin/README.md#windows).
-- **macOS:** open `obs-overflow-<version>-macos-universal.pkg`. It is not notarized, so macOS
-  blocks it the first time: open **System Settings > Privacy & Security** and click **Open Anyway**.
+- **macOS:** unzip `obs-overflow-<version>-macos-universal.zip` (signed with a Developer ID and
+  notarized by Apple, so macOS opens it without a warning) and move `obs-overflow.plugin` into
+  `~/Library/Application Support/obs-studio/plugins/`. The `.pkg` installs to the same folder but is
+  not signed, so macOS blocks it the first time: open **System Settings > Privacy & Security** and
+  click **Open Anyway**.
 - **Linux:** extract `obs-overflow-<version>-linux-x86_64.tar.gz` into
   `~/.config/obs-studio/plugins/` (for the OBS Flatpak,
   `~/.var/app/com.obsproject.Studio/config/obs-studio/plugins/`).
+
+To check a download, get `SHA256SUMS` from the same release and compare (macOS:
+`shasum -a 256 -c SHA256SUMS --ignore-missing`; Linux: `sha256sum -c --ignore-missing SHA256SUMS`;
+Windows: `Get-FileHash <file>` and compare with the line in `SHA256SUMS`).
 
 Start OBS and open **Docks > Overflow**. Full instructions, upgrade steps and troubleshooting are in
 [`plugin/README.md`](plugin/README.md).

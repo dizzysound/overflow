@@ -182,7 +182,8 @@ bool operator==(const GlobalSettings &a, const GlobalSettings &b)
 	       a.start_on_launch == b.start_on_launch && a.start_with_streaming == b.start_with_streaming &&
 	       a.start_with_recording == b.start_with_recording && a.target_latency_ms == b.target_latency_ms &&
 	       a.auto_latency_ms == b.auto_latency_ms && a.last_audio_age_ms == b.last_audio_age_ms &&
-	       a.timing == b.timing && a.eld_encoder == b.eld_encoder && a.verbose_helper_log == b.verbose_helper_log;
+	       a.timing == b.timing && a.eld_encoder == b.eld_encoder && a.verbose_helper_log == b.verbose_helper_log &&
+	       a.notify_on_drop == b.notify_on_drop;
 }
 
 bool operator!=(const GlobalSettings &a, const GlobalSettings &b)
@@ -246,6 +247,7 @@ std::string settings_to_json(const Settings &s)
 	g["timing"] = to_string(s.global.timing);
 	g["eld_encoder"] = s.global.eld_encoder;
 	g["verbose_helper_log"] = s.global.verbose_helper_log;
+	g["notify_on_drop"] = s.global.notify_on_drop;
 
 	OrderedJson displays = OrderedJson::array();
 	for (const DisplaySettings &r : s.displays) {
@@ -314,6 +316,7 @@ Settings settings_from_json(const std::string &text, std::string *warning)
 		parse_timing_mode(get_str(*g, "timing"), &s.global.timing);
 		s.global.eld_encoder = get_bool(*g, "eld_encoder", true);
 		s.global.verbose_helper_log = get_bool(*g, "verbose_helper_log", false);
+		s.global.notify_on_drop = get_bool(*g, "notify_on_drop", false);
 	}
 
 	const auto displays = j.find("displays");

@@ -78,6 +78,9 @@ struct GlobalSettings {
 	// (HelperLaunch::debug); for troubleshooting only. Changing it restarts
 	// the helper, like timing and eld_encoder.
 	bool verbose_helper_log = false;
+	// When true, a display that drops also raises a desktop notification.
+	// Off by default: the dock banner is always shown.
+	bool notify_on_drop = false;
 };
 
 bool operator==(const DisplaySettings &a, const DisplaySettings &b);

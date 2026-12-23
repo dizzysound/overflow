@@ -8,6 +8,7 @@
 
 #include "airplay-output.hpp"
 #include "airplay/ceiling_guard.hpp"
+#include "airplay/drop_alert.hpp"
 #include "airplay/lead_policy.hpp"
 #include "airplay/live_lead.hpp"
 #include "airplay/log_ring.hpp"
@@ -59,6 +60,8 @@ public:
 	const airplay::Settings &settings() const override;
 	bool running() const override;
 	std::string status_text() const override;
+	std::string count_text() const override { return drops_.count_text(); }
+	std::string drop_banner() const override { return drops_.banner_text(); }
 	std::vector<std::string> available_encoders() const override;
 	std::vector<std::string> scene_names() const override;
 	bool can_remember_passwords() const override;
@@ -150,6 +153,10 @@ private:
 	bool save_settings();
 	void note_activity();
 	void read_program_scene();
+	// Feeds the drop tracker the rows as the dock shows them. Logs each new
+	// drop and, when the operator asked for it, raises a desktop notification.
+	void update_drops();
+	void notify_drop(const airplay::DroppedDisplay &drop);
 	airplay::IdleInputs idle_inputs() const;
 	// Logs through obs_log AND appends the same line to log_ring_, so the
 	// diagnostics report carries the plugin's own recent log lines as well
@@ -210,6 +217,7 @@ private:
 	// Per display, for this plugin run: a need above the session's ceiling
 	// (audio dropped late, 2026-10-04), its warning and its reconnects.
 	std::map<std::string, airplay::CeilingGuard> ceiling_guards_;
+	airplay::DropTracker drops_;
 	// A ceiling reconnect's lead, for the rest of this OBS run only: the audio
 	// buffering OBS added lasts until OBS restarts, so it is never saved as
 	// the next run's starting lead.
