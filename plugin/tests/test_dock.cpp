@@ -9,6 +9,7 @@
 #include "sync-test-dialog.hpp"
 #include "global-settings-dialog.hpp"
 #include "update-banner.hpp"
+#include "network-probe.hpp"
 
 #include <doctest/doctest.h>
 
