@@ -1,5 +1,12 @@
 # Overflow
 
+[![Latest release](https://img.shields.io/github/v/release/dizzysound/overflow)](https://github.com/dizzysound/overflow/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/dizzysound/overflow/total)](https://github.com/dizzysound/overflow/releases)
+[![Build](https://img.shields.io/github/actions/workflow/status/dizzysound/overflow/plugin.yml?branch=main)](https://github.com/dizzysound/overflow/actions/workflows/plugin.yml)
+[![License: GPL v3](https://img.shields.io/github/license/dizzysound/overflow)](LICENSE)
+[![Platforms: macOS, Windows, Linux](https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux-blue)](#install)
+[![OBS Studio 32.x](https://img.shields.io/badge/OBS%20Studio-32.x-302E31?logo=obsstudio&logoColor=white)](https://obsproject.com/)
+
 **Send your OBS program output to the TVs in other rooms, several at once, over AirPlay.**
 
 ![One OBS PC sends its program to AirPlay TVs in an overflow room, a meeting room and a lobby](docs/images/overview.svg)
