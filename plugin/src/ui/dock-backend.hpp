@@ -30,6 +30,8 @@ public:
 	// OBS's scene names in the current scene collection, in OBS's order.
 	virtual std::vector<std::string> scene_names() const = 0;
 	virtual bool can_remember_passwords() const = 0;
+	// Where overflow-helper runs from; empty when there is none.
+	virtual std::string helper_path() const { return {}; }
 	// A plain-text diagnostics report: plugin version and time, helper and
 	// output status, global settings, each display's summary, and the
 	// recent log lines. Never includes a password or a password_protected

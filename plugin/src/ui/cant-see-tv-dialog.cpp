@@ -51,8 +51,9 @@ QString render_findings(const std::vector<airplay::Finding> &findings)
 
 } // namespace
 
-CantSeeTvDialog::CantSeeTvDialog(int displays_found, std::function<void()> add_by_ip, QWidget *parent)
-	: QDialog(parent), displays_found_(displays_found)
+CantSeeTvDialog::CantSeeTvDialog(int displays_found, std::function<void()> add_by_ip, std::string helper_path,
+				 QWidget *parent)
+	: QDialog(parent), displays_found_(displays_found), helper_path_(std::move(helper_path))
 {
 	setWindowTitle(QStringLiteral("Can't see my TV?"));
 	setObjectName(QStringLiteral("cantSeeTv"));
@@ -134,8 +135,8 @@ void CantSeeTvDialog::run_check()
 		relay_->dialog = this;
 	}
 	const int displays = displays_found_;
-	std::thread([relay = relay_, ip, displays] {
-		const airplay::NetworkFacts facts = probe_network(ip, displays);
+	std::thread([relay = relay_, ip, displays, helper = helper_path_] {
+		const airplay::NetworkFacts facts = probe_network(ip, displays, helper);
 		const QString html = render_findings(airplay::diagnose_network(facts));
 		std::lock_guard<std::mutex> hold(relay->lock);
 		if (!relay->dialog)
