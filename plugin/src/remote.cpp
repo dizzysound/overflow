@@ -5,14 +5,7 @@
 
 #include <plugin-support.h>
 
-// obs-websocket-api.h uses assert and strlen without including them.
-#include <assert.h>
-#include <string.h>
-
 #include <obs-frontend-api.h>
-#include <obs-module.h>
-
-#include "third_party/obs-websocket-api.h"
 
 #include <nlohmann/json.hpp>
 
@@ -21,8 +14,6 @@
 #include <set>
 
 namespace {
-
-constexpr const char *kVendor = "overflow";
 
 void on_frontend_save(obs_data_t *, bool saving, void *p)
 {
@@ -78,7 +69,8 @@ RemoteGlue::~RemoteGlue()
 	obs_frontend_remove_save_callback(
 		on_frontend_save,
 		this);
-	save_bindings();
+	// No save here: at OBS shutdown the hotkeys are already freed when plugins
+	// unload. The frontend save callback has saved them by then.
 	for (auto &kv : hotkeys_)
 		obs_hotkey_unregister(kv.second->id);
 	hotkeys_.clear();
@@ -169,66 +161,10 @@ void RemoteGlue::save_bindings()
 {
 	for (const auto &kv : hotkeys_) {
 		obs_data_array_t *arr = obs_hotkey_save(kv.second->id);
+		if (!arr) // OBS no longer has the hotkey; a cleared one gives an empty array
+			continue;
 		obs_data_set_array(bindings_, ("overflow." + kv.first).c_str(), arr);
 		obs_data_array_release(arr);
 	}
 	obs_data_save_json_safe(bindings_, bindings_file_.c_str(), "tmp", "bak");
-}
-
-void RemoteGlue::register_vendor()
-{
-	obs_websocket_vendor vendor = obs_websocket_register_vendor(kVendor);
-	if (!vendor) {
-		obs_log(LOG_INFO, "obs-websocket not found; the Overflow requests are not available");
-		return;
-	}
-	static const char *const kTypes[] = {"status",     "blank",       "restore",    "toggle_blank", "start",
-					     "stop",       "display_on",  "display_off", "location_on",  "location_off"};
-	struct Entry {
-		std::shared_ptr<Shared> shared;
-		std::string type;
-	};
-	for (const char *type : kTypes) {
-		// Lives until OBS exits; obs-websocket keeps the pointer.
-		auto *entry = new Entry{shared_, type};
-		obs_websocket_vendor_register_request(
-			vendor, type,
-			[](obs_data_t *request, obs_data_t *response, void *priv) {
-				auto *e = static_cast<Entry *>(priv);
-				const char *json = request ? obs_data_get_json(request) : "";
-				const std::string req = json ? json : "";
-				std::string body;
-				bool ok = true;
-				bool accepted = false;
-				{
-					// Never wait for the UI thread here: see Shared.
-					std::lock_guard<std::mutex> lock(e->shared->m);
-					if (!e->shared->glue) {
-						ok = false;
-					} else {
-						body = e->shared->snapshot;
-						if (e->type != "status") {
-							RemoteGlue *g = e->shared->glue;
-							const std::string type = e->type;
-							QMetaObject::invokeMethod(
-								g, [g, type, req] { g->run(type, req); },
-								Qt::QueuedConnection);
-							accepted = true;
-						}
-					}
-				}
-				obs_data_t *parsed = obs_data_create_from_json(body.c_str());
-				if (parsed) {
-					obs_data_apply(response, parsed);
-					obs_data_release(parsed);
-				}
-				obs_data_set_bool(response, "success", ok);
-				if (!ok)
-					obs_data_set_string(response, "error", "Overflow is not running");
-				if (accepted)
-					obs_data_set_bool(response, "accepted", true);
-			},
-			entry);
-	}
-	obs_log(LOG_INFO, "obs-websocket vendor \"%s\" registered", kVendor);
 }

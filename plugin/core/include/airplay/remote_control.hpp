@@ -76,4 +76,9 @@ private:
 	bool acting_ = false; // inside one of our own start or stop calls
 };
 
+// Why RemoteControl::handle would refuse this request, judged against a status
+// body it produced earlier; empty if it would accept it. Changes nothing, so a
+// thread that may not touch the backend can answer a bad request at once.
+std::string request_error(const std::string &type, const std::string &request_json, const std::string &status_json);
+
 } // namespace airplay
