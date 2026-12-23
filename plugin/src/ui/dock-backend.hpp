@@ -26,6 +26,8 @@ public:
 	// One line per display that dropped (with the reason) or is reconnecting;
 	// empty when all is well.
 	virtual std::string drop_banner() const = 0;
+	// True when the banner is only a planned reconnect, not a drop.
+	virtual bool drop_banner_is_notice() const = 0;
 	virtual std::vector<std::string> available_encoders() const = 0;
 	// OBS's scene names in the current scene collection, in OBS's order.
 	virtual std::vector<std::string> scene_names() const = 0;

@@ -11,7 +11,19 @@ namespace {
 
 constexpr const char *kSkipState = "off on this scene";
 
-std::string reason_for(const DisplayRow &row)
+// A refused or unanswered connection reaches us as a raw socket error (Unix or
+// Windows wording). Say it in plain words; anything else passes through.
+std::string plain_reason(const std::string &text)
+{
+	const auto has = [&](const char *s) { return text.find(s) != std::string::npos; };
+	if (has("connection refused") || has("actively refused"))
+		return "the TV refused the connection. Check that AirPlay is on.";
+	if (has("i/o timeout") || has("timed out") || has("did not properly respond") || has("deadline exceeded"))
+		return "the TV did not answer. Check its power and network.";
+	return text;
+}
+
+std::string status_of(const DisplayRow &row)
 {
 	std::string text = row.status_tooltip.empty() ? row.state : row.status_tooltip;
 	std::replace(text.begin(), text.end(), '\n', ' ');
@@ -68,7 +80,10 @@ std::vector<DroppedDisplay> DropTracker::update(const std::vector<DisplayRow> &r
 			}
 			if (was_live_.count(row.device_id) == 0)
 				continue; // never came up this run: still connecting or waiting for a code
-			DroppedDisplay d{row.device_id, row.display_name, reason_for(row)};
+			const std::string status = status_of(row);
+			// A receiver rejection keeps its own text: it says to restart the receiver.
+			DroppedDisplay d{row.device_id, row.display_name,
+					 row.needs_receiver_restart ? status : plain_reason(status), status};
 			dropped.push_back(d);
 			const bool known = std::any_of(dropped_.begin(), dropped_.end(), [&](const DroppedDisplay &o) {
 				return o.device_id == d.device_id;
@@ -90,7 +105,7 @@ std::vector<DroppedDisplay> DropTracker::update(const std::vector<DisplayRow> &r
 void DropTracker::note_planned_reconnect(const std::string &device_id, const std::string &display_name,
 					 const std::string &detail, DropClock::time_point now)
 {
-	planned_[device_id] = Planned{DroppedDisplay{device_id, display_name, detail}, now, false};
+	planned_[device_id] = Planned{DroppedDisplay{device_id, display_name, detail, detail}, now, false};
 }
 
 std::string DropTracker::count_text() const
