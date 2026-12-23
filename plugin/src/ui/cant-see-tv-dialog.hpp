@@ -21,8 +21,9 @@ class CantSeeTvDialog : public QDialog {
 public:
 	// `displays_found` is how many displays the dock lists now. `add_by_ip` opens
 	// the dock's "Add display..." dialog. `helper_path` is the running helper.
+	// `port_for` gives the known AirPlay port at an address, or 0.
 	CantSeeTvDialog(int displays_found, std::function<void()> add_by_ip, std::string helper_path = {},
-			QWidget *parent = nullptr);
+			QWidget *parent = nullptr, std::function<int(const std::string &)> port_for = {});
 	~CantSeeTvDialog() override;
 
 	QLabel *results() const { return results_; }
@@ -34,6 +35,7 @@ private:
 
 	int displays_found_;
 	std::string helper_path_;
+	std::function<int(const std::string &)> port_for_;
 	QLineEdit *ip_ = nullptr;
 	QPushButton *check_ = nullptr;
 	QLabel *results_ = nullptr;

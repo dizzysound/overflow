@@ -527,7 +527,8 @@ void AirPlayDock::open_cant_see_tv()
 		if (row.discovered)
 			++seen_now;
 	CantSeeTvDialog dialog(
-		seen_now, [this] { add_display(); }, backend_->helper_path(), this);
+		seen_now, [this] { add_display(); }, backend_->helper_path(), this,
+		[this](const std::string &ip) { return airplay::receiver_port(backend_->rows(), ip); });
 	dialog.exec();
 }
 
