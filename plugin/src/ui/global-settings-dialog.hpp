@@ -41,4 +41,5 @@ private:
 	QComboBox *timing_ = nullptr;
 	QCheckBox *eld_ = nullptr;
 	QCheckBox *verbose_log_ = nullptr;
+	QCheckBox *notify_drop_ = nullptr;
 };

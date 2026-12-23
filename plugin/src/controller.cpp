@@ -11,7 +11,10 @@
 #include <plugin-support.h>
 #include <util/platform.h>
 
+#include <QApplication>
 #include <QMetaObject>
+#include <QStyle>
+#include <QSystemTrayIcon>
 
 #include <algorithm>
 #include <cctype>
@@ -127,6 +130,8 @@ Controller::Controller(Paths paths, QObject *parent)
 		});
 
 	idle_timer_.setInterval(15000);
+	// Every change the dock repaints for also feeds the drop tracker first.
+	connect(this, &Controller::rows_changed, this, &Controller::update_drops);
 	connect(&idle_timer_, &QTimer::timeout, this, [this] {
 		if (!autostart_.should_run()) {
 			output_was_active_ = false; // not our concern while stopped by policy
@@ -541,6 +546,8 @@ bool Controller::guard_ceiling(airplay::DisplaySettings &d, const airplay::Deliv
 	if (step.reconnect_ms <= 0)
 		return false;
 
+	drops_.note_planned_reconnect(d.device_id, d.display_name,
+				      "raising TV delay to " + std::to_string(step.reconnect_ms) + " ms for the OBS audio delay");
 	log(airplay::LogLevel::Warning,
 	    d.display_name + ": reconnecting at TV delay " + std::to_string(step.reconnect_ms) + " ms (need about " +
 		    std::to_string(guard.need_ms()) + " ms, above its session's ceiling " + std::to_string(ceiling) +
@@ -793,6 +800,31 @@ void Controller::mark_ceiling_warnings(std::vector<airplay::DisplayRow> &rows) c
 		row.light = airplay::Light::Yellow;
 		row.status_tooltip = airplay::ceiling_warning_text(d->display_name, it->second, !auto_lead(*d));
 	}
+}
+
+void Controller::update_drops()
+{
+	if (shut_down_)
+		return;
+	for (const airplay::DroppedDisplay &drop : drops_.update(rows(), output_->active())) {
+		log(airplay::LogLevel::Warning, drop.display_name + ": stopped getting the stream: " + drop.reason);
+		if (settings_.global.notify_on_drop)
+			notify_drop(drop);
+	}
+}
+
+void Controller::notify_drop(const airplay::DroppedDisplay &drop)
+{
+	if (!QSystemTrayIcon::isSystemTrayAvailable())
+		return;
+	// A short-lived icon just for the message: OBS owns its own tray icon and
+	// the plugin has no handle to it.
+	auto *tray = new QSystemTrayIcon(QApplication::style()->standardIcon(QStyle::SP_MessageBoxWarning), this);
+	tray->show();
+	tray->showMessage(QStringLiteral("Overflow"),
+			  QString::fromStdString(drop.display_name + " stopped getting the stream: " + drop.reason),
+			  QSystemTrayIcon::Warning, 10000);
+	QTimer::singleShot(15000, tray, &QObject::deleteLater);
 }
 
 std::vector<std::string> Controller::locations() const

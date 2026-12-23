@@ -12,3 +12,4 @@
 /cmake/.CMakeBuildNumber
 *.lock.json
 .DS_Store
+/build-ui/

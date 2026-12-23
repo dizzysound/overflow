@@ -574,3 +574,17 @@ TEST_CASE("save_settings_file writes 0600 permissions on POSIX")
 	std::filesystem::remove(path, ec);
 }
 #endif
+
+TEST_CASE("notify_on_drop defaults off for an older settings file and round-trips when set")
+{
+	std::string warning;
+	const Settings old = settings_from_json(R"({"global":{"audio_track":2}})", &warning);
+	CHECK(warning.empty());
+	CHECK_FALSE(old.global.notify_on_drop);
+
+	Settings s;
+	s.global.notify_on_drop = true;
+	const Settings back = settings_from_json(settings_to_json(s), &warning);
+	CHECK(warning.empty());
+	CHECK(back.global.notify_on_drop);
+}

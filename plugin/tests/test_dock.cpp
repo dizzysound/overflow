@@ -54,6 +54,9 @@ public:
 	const airplay::Settings &settings() const override { return settings_; }
 	bool running() const override { return running_; }
 	std::string status_text() const override { return running_ ? "Live (obs_x264)" : "Stopped"; }
+	std::string count_text() const override { return count_; }
+	std::string drop_banner() const override { return banner_; }
+	std::string count_, banner_;
 	std::vector<std::string> available_encoders() const override { return {"obs_x264", "obs_nvenc_h264_tex"}; }
 	std::vector<std::string> scene_names() const override { return {"Stage", "Lobby Wide"}; }
 	bool can_remember_passwords() const override { return true; }
@@ -225,6 +228,37 @@ TEST_CASE("the hint label explains how to change a display's settings when the l
 	CHECK(hint->text() == QStringLiteral("Check a display to send to it. The gear opens its settings; "
 					      "right-click for Restart or Forget. Double-click a name to rename it."));
 	CHECK(hint->wordWrap());
+}
+
+TEST_CASE("the drop banner and the live count show only when the backend has something to say")
+{
+	FakeBackend b = two_groups();
+	AirPlayDock dock(&b);
+	CHECK(dock.banner_label()->isHidden());
+	CHECK(dock.count_label()->isHidden());
+
+	b.count_ = "1 of 2 displays live";
+	b.banner_ = "Lobby stopped getting the stream: retrying";
+	dock.refresh();
+	CHECK_FALSE(dock.banner_label()->isHidden());
+	CHECK(dock.banner_label()->text() == QStringLiteral("Lobby stopped getting the stream: retrying"));
+	CHECK_FALSE(dock.count_label()->isHidden());
+	CHECK(dock.count_label()->text() == QStringLiteral("1 of 2 displays live"));
+
+	b.banner_.clear();
+	dock.refresh();
+	CHECK(dock.banner_label()->isHidden());
+}
+
+TEST_CASE("the global settings dialog carries the notify-on-drop option, off by default")
+{
+	airplay::GlobalSettings g;
+	GlobalSettingsDialog dialog(g, {"obs_x264"});
+	QCheckBox *box = dialog.findChild<QCheckBox *>(QStringLiteral("notifyDrop"));
+	REQUIRE(box);
+	CHECK_FALSE(box->isChecked());
+	box->setChecked(true);
+	CHECK(dialog.result_settings().notify_on_drop);
 }
 
 TEST_CASE("the hint label points to Add display... when no displays are found yet")
