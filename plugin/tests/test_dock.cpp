@@ -1253,6 +1253,25 @@ TEST_CASE("update banner: an unsaved beta check does not replace the notice unti
 	CHECK(banner->release().version == "0.4.0");
 }
 
+TEST_CASE("update banner: an unsaved channel check keeps Later for a release it did not select")
+{
+	for (const char *reply : {R"([{"tag_name":"v0.5.0-beta.1","draft":false,"prerelease":true}])",
+				  R"([{"tag_name":"v0.5.0-beta.1","draft":false,"prerelease":true},)"
+				  R"({"tag_name":"v0.4.0","draft":false,"prerelease":false}])"}) {
+		FakeBackend backend;
+		backend.settings_.global.include_beta = true;
+		AirPlayDock dock(&backend);
+		UpdateBanner *banner = dock.update_banner();
+		banner->set_fetcher(answer(true, reply));
+		banner->check_now({});
+		banner->later_button()->click();
+		banner->check_now({}, false); // unticked, then Cancel
+		CHECK(banner->isHidden());
+		banner->check_now({}, true);
+		CHECK_FALSE(banner->isHidden());
+	}
+}
+
 TEST_CASE("update banner never opens a dialog or a window of its own")
 {
 	FakeBackend backend;

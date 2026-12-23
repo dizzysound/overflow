@@ -168,10 +168,14 @@ void UpdateBanner::on_reply(bool ok, const std::string &body, bool manual, std::
 		backend_->update_global(g);
 		releases_ = body;
 		select_release();
-		// An explicit "Check now" brings a postponed notice back.
-		if (manual && have_release_)
-			later_version_.clear();
 	}
+	// The answer is for what the dialog shows; the dock keeps the saved choice.
+	airplay::ReleaseInfo asked;
+	const bool found = ok && airplay::pick_latest_release(
+					 body, include_beta.value_or(backend_->settings().global.include_beta), &asked);
+	// An explicit "Check now" brings back a postponed notice for the release it found.
+	if (manual && found && have_release_ && release_.version == asked.version)
+		later_version_.clear();
 	update_visibility();
 	if (!done)
 		return;
@@ -179,10 +183,7 @@ void UpdateBanner::on_reply(bool ok, const std::string &body, bool manual, std::
 		done(QStringLiteral("Could not reach GitHub. Try again later."));
 		return;
 	}
-	// The answer is for what the dialog shows; the dock keeps the saved choice.
-	airplay::ReleaseInfo asked;
-	if (!airplay::pick_latest_release(body, include_beta.value_or(backend_->settings().global.include_beta),
-					  &asked)) {
+	if (!found) {
 		done(QStringLiteral("No release information found."));
 		return;
 	}
