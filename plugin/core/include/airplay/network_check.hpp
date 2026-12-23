@@ -32,8 +32,11 @@ struct NetworkFacts {
 	// Only when the user gave the TV's address.
 	bool ip_given = false;
 	Tri same_subnet = Tri::Unknown;
-	// The given address accepted a connection on the AirPlay port (7000).
+	// The given address accepted a connection on the port that was tried.
 	Tri tv_answers = Tri::Unknown;
+	// The receiver's known port at that address; 0 = none known, so the usual
+	// AirPlay port (7000) was tried.
+	int tv_port = 0;
 };
 
 enum class CheckId { LocalNetwork, Firewall, NetworkProfile, Discovery, Vpn, Subnet, WifiIsolation, TvAddress };

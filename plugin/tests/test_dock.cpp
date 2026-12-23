@@ -32,6 +32,7 @@
 #include <QStyleOptionViewItem>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QTcpServer>
 #include <QThread>
 #include <QTimer>
 #include <QToolButton>
@@ -1008,6 +1009,15 @@ TEST_CASE("the dock offers Can't see my TV?")
 	AirPlayDock dock(&b);
 	REQUIRE(dock.cant_see_button());
 	CHECK(dock.cant_see_button()->text() == QStringLiteral("Can't see my TV?"));
+}
+
+TEST_CASE("Can't see my TV?: the probe connects to the receiver's own port")
+{
+	QTcpServer server;
+	REQUIRE(server.listen(QHostAddress::LocalHost, 0));
+	const auto facts = probe_network("127.0.0.1", 0, {}, server.serverPort());
+	CHECK(facts.tv_answers == airplay::Tri::Yes);
+	CHECK(facts.tv_port == server.serverPort());
 }
 
 TEST_CASE("Can't see my TV?: a bad address is refused before any check runs")

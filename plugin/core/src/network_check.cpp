@@ -10,7 +10,7 @@ namespace airplay {
 
 namespace {
 
-Finding make(CheckId id, Severity s, const char *headline, const char *fix, bool add_by_ip)
+Finding make(CheckId id, Severity s, const std::string &headline, const char *fix, bool add_by_ip)
 {
 	return Finding{id, s, headline, fix, add_by_ip};
 }
@@ -132,10 +132,19 @@ std::vector<Finding> diagnose_network(const NetworkFacts &f)
 
 	if (f.ip_given && f.tv_answers == Tri::Yes)
 		all.push_back(make(CheckId::TvAddress, Severity::Ok, "The TV at that address answered.", "", false));
-	else if (f.ip_given && f.tv_answers == Tri::No)
+	else if (f.ip_given && f.tv_answers == Tri::No && f.tv_port > 0)
 		all.push_back(make(CheckId::TvAddress, Severity::Warning,
-				   "Nothing at that address accepted a connection on the AirPlay port (7000).",
+				   "Nothing at that address accepted a connection on the receiver's port (" +
+					   std::to_string(f.tv_port) + ").",
 				   "Check the address, that the TV is on, and that AirPlay is turned on in its settings.",
+				   false));
+	else if (f.ip_given && f.tv_answers == Tri::No)
+		// A guessed port: silence there does not show that the TV is off.
+		all.push_back(make(CheckId::TvAddress, Severity::Warning,
+				   "Nothing at that address answered on the usual AirPlay port (7000). Some receivers "
+				   "use another port, so this does not prove that the TV is unreachable.",
+				   "Check the address, that the TV is on, and that AirPlay is turned on. If it uses "
+				   "another port, enter that port in Add by IP.",
 				   false));
 
 	// Cannot be read from the PC, so only hint when nothing else was seen.

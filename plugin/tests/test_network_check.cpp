@@ -256,3 +256,15 @@ TEST_CASE("Windows firewall rules count only for the running helper")
 	CHECK(firewall_answer(now, "Any", "60000-60099") == "YES");
 }
 #endif
+
+TEST_CASE("a silent guessed port is inconclusive; a silent known port is named")
+{
+	NetworkFacts f = silent(HostOs::Linux);
+	f.ip_given = true;
+	f.tv_answers = Tri::No;
+	auto findings = diagnose_network(f);
+	CHECK(find(findings, CheckId::TvAddress)->headline.find("does not prove") != std::string::npos);
+	f.tv_port = 7100;
+	findings = diagnose_network(f);
+	CHECK(find(findings, CheckId::TvAddress)->headline.find("7100") != std::string::npos);
+}
