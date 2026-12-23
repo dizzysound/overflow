@@ -8,6 +8,7 @@
 #include "display-settings-dialog.hpp"
 #include "sync-test-dialog.hpp"
 #include "global-settings-dialog.hpp"
+#include "network-probe.hpp"
 
 #include <doctest/doctest.h>
 
