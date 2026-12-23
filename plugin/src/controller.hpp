@@ -54,6 +54,7 @@ public:
 	void set_install_warning(const std::string &warning);
 
 	// DockBackend
+	std::string helper_path() const override { return paths_.helper_exe; }
 	std::vector<airplay::DisplayRow> rows() const override;
 	std::vector<airplay::DisplayGroup> groups() const override;
 	std::vector<std::string> locations() const override;

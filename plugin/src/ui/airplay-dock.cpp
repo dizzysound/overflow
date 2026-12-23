@@ -501,7 +501,8 @@ void AirPlayDock::open_cant_see_tv()
 	for (const auto &row : backend_->rows())
 		if (row.discovered)
 			++seen_now;
-	CantSeeTvDialog dialog(seen_now, [this] { add_display(); }, this);
+	CantSeeTvDialog dialog(
+		seen_now, [this] { add_display(); }, backend_->helper_path(), this);
 	dialog.exec();
 }
 

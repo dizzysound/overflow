@@ -55,7 +55,7 @@ std::vector<Finding> diagnose_network(const NetworkFacts &f)
 		if (f.firewall_allows_receivers == Tri::No) {
 			all.push_back(make(CheckId::Firewall, Severity::Problem,
 					   "The firewall blocks the ports a TV uses to reply (UDP 60000-60099).",
-					   win ? "Allow OBS through Windows Firewall, or add an inbound rule for UDP "
+					   win ? "Allow overflow-helper.exe through Windows Firewall, or add an inbound rule for UDP "
 						 "60000-60099."
 					       : "Allow inbound UDP 60000-60099 (for example: sudo ufw allow 60000:60099/udp).",
 					   false));
@@ -70,11 +70,18 @@ std::vector<Finding> diagnose_network(const NetworkFacts &f)
 
 	if (f.os == HostOs::Windows) {
 		if (f.network_private == Tri::No) {
-			all.push_back(make(CheckId::NetworkProfile, Severity::Problem,
-					   "Windows treats this network as Public, which hides your PC from TVs.",
-					   "Open Settings > Network & internet, choose your connection, and set Network "
-					   "profile type to Private.",
-					   false));
+			// Public alone blocks nothing: the firewall result and what was seen decide.
+			if (f.firewall_allows_receivers == Tri::Yes || !nothing_seen(f))
+				all.push_back(make(CheckId::NetworkProfile, Severity::Info,
+						   "Windows treats this network as Public.",
+						   "No change is needed if your TV shows up.", false));
+			else
+				all.push_back(make(CheckId::NetworkProfile, Severity::Warning,
+						   "Windows treats this network as Public, which can keep TVs from "
+						   "reaching this PC.",
+						   "Allow UDP 60000-60099 on Public networks, or if you trust this network, "
+						   "set its profile to Private in Settings > Network & internet.",
+						   false));
 		} else if (f.network_private == Tri::Yes) {
 			all.push_back(make(CheckId::NetworkProfile, Severity::Ok, "Windows treats this network as Private.",
 					   "", false));
@@ -123,6 +130,14 @@ std::vector<Finding> diagnose_network(const NetworkFacts &f)
 		}
 	}
 
+	if (f.ip_given && f.tv_answers == Tri::Yes)
+		all.push_back(make(CheckId::TvAddress, Severity::Ok, "The TV at that address answered.", "", false));
+	else if (f.ip_given && f.tv_answers == Tri::No)
+		all.push_back(make(CheckId::TvAddress, Severity::Warning,
+				   "Nothing at that address accepted a connection on the AirPlay port (7000).",
+				   "Check the address, that the TV is on, and that AirPlay is turned on in its settings.",
+				   false));
+
 	// Cannot be read from the PC, so only hint when nothing else was seen.
 	if (nothing_seen(f) && f.on_wifi != Tri::No) {
 		all.push_back(make(CheckId::WifiIsolation, Severity::Warning,
@@ -136,6 +151,62 @@ std::vector<Finding> diagnose_network(const NetworkFacts &f)
 		return static_cast<int>(a.severity) < static_cast<int>(b.severity);
 	});
 	return all;
+}
+
+// Yes: every TV-facing network has its firewall off, or an enabled inbound allow
+// rule for UDP 60000-60099 or for the helper that covers its category. No: the
+// firewall is on and no such rule exists at all. Unknown: anything else, for
+// example a rule that covers only some of the networks.
+std::string windows_firewall_script(const std::string &helper_path)
+{
+	// PowerShell ends a single-quoted string at ' and at the typographic quotes
+	// U+2018-U+201B; doubling each keeps it literal.
+	std::string quoted;
+	for (size_t i = 0; i < helper_path.size(); ++i) {
+		if (helper_path[i] == '\'') {
+			quoted += "''";
+		} else if (helper_path.compare(i, 2, "\xE2\x80") == 0 && i + 2 < helper_path.size() &&
+			   static_cast<unsigned char>(helper_path[i + 2]) >= 0x98 &&
+			   static_cast<unsigned char>(helper_path[i + 2]) <= 0x9B) {
+			const std::string mark = helper_path.substr(i, 3);
+			quoted += mark + mark;
+			i += 2;
+		} else {
+			quoted += helper_path[i];
+		}
+	}
+	return "$helper = '" + quoted +
+	       "'; "
+	       "try { if ($cats.Count -eq 0) { 'UNKNOWN'; exit }; "
+	       "$on = @(Get-NetFirewallProfile -PolicyStore ActiveStore | Where-Object { $_.Enabled -eq 'True' } | ForEach-Object { [string]$_.Name }); "
+	       "$map = @{ 'Public'='Public'; 'Private'='Private'; 'DomainAuthenticated'='Domain' }; "
+	       "$need = @($cats | ForEach-Object { $map[$_] } | Where-Object { $_ -and ($on -contains $_) }); "
+	       "if ($need.Count -eq 0) { 'YES'; exit }; "
+	       "$hit = @(); $scoped = $false; "
+	       "foreach ($x in (Get-NetFirewallRule -PolicyStore ActiveStore -Direction Inbound -Enabled True)) { "
+	       "$p = $x | Get-NetFirewallPortFilter; "
+	       "$app = [string](($x | Get-NetFirewallApplicationFilter).Program); "
+	       "$appAny = ($app -eq 'Any' -or $app -eq ''); "
+	       "$isHelper = ([Environment]::ExpandEnvironmentVariables($app).Replace('/', '\\') -ieq $helper); "
+	       // A rule for another program, or for an old copy of the helper, says nothing.
+	       "if (-not ($appAny -or $isHelper)) { continue }; "
+	       "$udp = ($p.Protocol -eq 'UDP' -or $p.Protocol -eq 'Any'); "
+	       "$ports = ($p.LocalPort -join ','); "
+	       "$portHit = $udp -and ($ports -match '60000-60099'); "
+	       "$anyPort = $udp -and ($ports -eq 'Any'); "
+	       "$appHit = $isHelper -and $anyPort; "
+	       "if (-not ($portHit -or $anyPort)) { continue }; "
+	       "if ($x.Action -ne 'Allow') { 'UNKNOWN'; exit }; "
+	       "if (-not ($portHit -or $appHit)) { continue }; "
+	       "$remote = [string](($x | Get-NetFirewallAddressFilter).RemoteAddress); "
+	       "if ($remote -ne 'Any') { $scoped = $true; continue }; "
+	       "$hit += $x }; "
+	       "if ($hit.Count -eq 0) { if ($scoped) { 'UNKNOWN' } else { 'NO' }; exit }; "
+	       "foreach ($n in $need) { $ok = $false; foreach ($x in $hit) { "
+	       "$pr = [string]$x.Profile; if ($pr -match 'Any' -or $pr -match $n) { $ok = $true } }; "
+	       "if (-not $ok) { 'UNKNOWN'; exit } }; "
+	       "'YES' } "
+	       "catch { 'UNKNOWN' }";
 }
 
 bool parse_ipv4(const std::string &text, uint32_t &out)
