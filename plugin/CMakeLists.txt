@@ -41,6 +41,7 @@ target_sources(
   PRIVATE
     src/ui/airplay-dock.cpp
     src/ui/airplay-dock.hpp
+    src/ui/check-delegate.cpp
     src/ui/display-settings-dialog.cpp
     src/ui/display-settings-dialog.hpp
     src/ui/global-settings-dialog.cpp

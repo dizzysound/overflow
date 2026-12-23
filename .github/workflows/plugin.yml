@@ -232,6 +232,14 @@ jobs:
       # and signature.
       - name: Package
         run: tools/package-macos.sh
+      # The smoke tests above use Homebrew's Qt. How the macOS style draws item
+      # check boxes depends on the Qt version, so test those with OBS's Qt too.
+      - name: Check box tests with the Qt that OBS ships
+        run: |
+          QT="$(ls -d "$PWD"/.deps/obs-deps-qt6-*-universal | tail -n 1)"
+          cmake -S tests -B build-obsqt -DAIRPLAY_UI_TESTS=ON -DCMAKE_PREFIX_PATH="$QT"
+          cmake --build build-obsqt --target ui-tests
+          ctest --test-dir build-obsqt -R ui-tests-cocoa --no-tests=error --output-on-failure
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: obs-overflow-macos-universal
