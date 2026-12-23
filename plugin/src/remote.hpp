@@ -30,12 +30,27 @@ public:
 	// Adds a hotkey pair for each saved display that has none yet and drops
 	// the pairs of displays that are gone. UI thread.
 	void sync_display_hotkeys();
-	// Writes the bindings file. Called from the OBS frontend save callback and
-	// when the plugin unloads.
+	// Writes the bindings file. Called from the OBS frontend save callback,
+	// which OBS runs when Settings are saved and when it quits.
 	void save_bindings();
 
 	// Rebuilds the status the websocket thread serves. UI thread.
 	void refresh_snapshot();
+	// The status the websocket thread checks requests against.
+	std::string snapshot() const
+	{
+		std::lock_guard<std::mutex> lock(shared_->m);
+		return shared_->snapshot;
+	}
+	// Keeps the hotkeys and the status in step with the source's rows_changed.
+	template<typename Source> void follow(Source *source)
+	{
+		// Direct: a websocket request that uses a new name must be checked
+		// against that name. rows_changed is emitted on the UI thread.
+		connect(source, &Source::rows_changed, this, [this] { refresh_snapshot(); }, Qt::DirectConnection);
+		// Queued: the hotkeys are rebuilt after the change has returned.
+		connect(source, &Source::rows_changed, this, [this] { sync_display_hotkeys(); }, Qt::QueuedConnection);
+	}
 	// The dock started or stopped the output: forget a pending Restore.
 	void note_external_output_change() { control_->note_external_output_change(); }
 

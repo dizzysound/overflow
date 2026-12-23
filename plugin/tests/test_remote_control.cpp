@@ -277,3 +277,26 @@ TEST_CASE("a rejected request still carries the state fields")
 	CHECK(j.contains("blanked"));
 	CHECK(j["displays"].size() == 3);
 }
+
+TEST_CASE("a request is refused from the last status, without touching the backend")
+{
+	FakeBackend b;
+	RemoteControl rc(b);
+	const std::string status = rc.status().json;
+	auto error = [&](const char *type, const char *data) {
+		return airplay::request_error(type, data, status);
+	};
+
+	CHECK(error("display_on", R"({"display":"No Such TV"})") == "no display \"No Such TV\"");
+	CHECK(error("display_off", "{}") == "missing display");
+	CHECK(error("location_on", R"({"location":"Nowhere"})") == "no location \"Nowhere\"");
+	CHECK_FALSE(error("display_on", R"({"display":"Cry Room"})").empty()); // two share the name
+	CHECK(error("start", "not json") == "request data is not a JSON object");
+
+	CHECK(error("display_on", R"({"display":"lobby"})").empty());
+	CHECK(error("display_off", R"({"display":"aa:02"})").empty());
+	CHECK(error("location_off", R"({"location":"foyer"})").empty());
+	CHECK(error("blank", "").empty());
+	CHECK(error("status", "").empty());
+	CHECK(b.calls.empty());
+}

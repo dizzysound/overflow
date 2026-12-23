@@ -33,7 +33,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/plugin-main.cpp)
 add_subdirectory(core)
 target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE airplay-core)
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/airplay-output.cpp src/airplay-output.hpp)
-target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/remote.cpp src/remote.hpp)
+target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/remote.cpp src/remote-vendor.cpp src/remote.hpp)
 target_include_directories(${CMAKE_PROJECT_NAME} SYSTEM PRIVATE src/third_party)
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/controller.cpp src/controller.hpp src/ui/dock-backend.hpp)
 target_sources(

@@ -180,4 +180,35 @@ RemoteResult RemoteControl::handle(const std::string &type, const std::string &r
 	return reject("unknown request \"" + type + "\"");
 }
 
+namespace {
+
+// The displays of a status body; every change is ignored.
+struct SnapshotBackend : RemoteBackend {
+	std::vector<DisplayRow> rows_;
+	std::vector<DisplayRow> rows() const override { return rows_; }
+	bool running() const override { return false; }
+	void user_start() override {}
+	void user_stop() override {}
+	void set_display_enabled(const std::string &, bool) override {}
+	void set_location_enabled(const std::string &, bool) override {}
+};
+
+} // namespace
+
+std::string request_error(const std::string &type, const std::string &request_json, const std::string &status_json)
+{
+	SnapshotBackend snapshot;
+	const nlohmann::json status = nlohmann::json::parse(status_json, nullptr, false);
+	if (status.is_object()) {
+		for (const nlohmann::json &d : status.value("displays", nlohmann::json::array())) {
+			DisplayRow row;
+			row.device_id = d.value("id", "");
+			row.display_name = d.value("name", "");
+			row.location = d.value("location", "");
+			snapshot.rows_.push_back(row);
+		}
+	}
+	return RemoteControl(snapshot).handle(type, request_json).error;
+}
+
 } // namespace airplay
