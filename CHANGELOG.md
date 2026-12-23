@@ -21,6 +21,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
   count shows how many selected displays are live. A display that CeilingGuard reconnects shows as
   a short "reconnecting" notice. Optional desktop notification (Settings, Advanced; off by default).
 - "Can't see my TV?" in the dock. It reads the network and lists the likely causes with a one-line fix each: macOS Local Network access, the firewall rule for UDP 60000-60099, a Public network profile on Windows, no reply to the TV search, a VPN, a TV on another subnet, and Wi-Fi client isolation. It changes no setting. The Windows checks and the Linux firewalld check have not been run on those systems yet.
+- Windows installer (`obs-overflow-<version>-windows-x64-setup.exe`). It finds standard or portable
+  OBS Studio, installs the plugin, adds a Windows Firewall rule for UDP 60000-60099 to the helper,
+  and removes both on uninstall. Not code-signed yet. The zip stays available.
 
 ### Changed
 

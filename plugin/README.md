@@ -28,6 +28,25 @@ What has been tested where:
 
 ### Windows
 
+**Installer (recommended).** Close OBS and run `obs-overflow-<version>-windows-x64-setup.exe`.
+Windows asks for administrator approval. The installer:
+
+- looks for OBS Studio in the registry; choose **Portable OBS** and pick its folder if you start OBS
+  with `--portable` (or have `portable_mode.txt` in its folder);
+- installs the plugin to `%ProgramData%\obs-studio\plugins\obs-overflow` (standard), or into the
+  portable OBS folders as described below;
+- adds an inbound Windows Firewall rule, "Overflow AirPlay helper (UDP 60000-60099)", that allows
+  UDP 60000-60099 to `overflow-helper.exe` on all network profiles.
+
+The installer is not code-signed yet. SmartScreen may show "Windows protected your PC": click
+**More info**, then **Run anyway**. Uninstall from **Settings > Apps** (or **Programs and
+Features**); this removes the plugin files and the firewall rule.
+
+For scripted installs: `/VERYSILENT` installs for standard OBS; add `/PORTABLE=1 /OBSDIR="D:\OBS"` for
+portable OBS, and `/NOFIREWALL=1` to skip the firewall rule.
+
+**By hand (zip).** The steps below do the same by hand, without the firewall rule.
+
 The zip holds one folder, `obs-overflow`, with `bin\64bit\` (the plugin, `overflow-helper.exe` and
 `eld-encoder.exe`) and `data\` inside. Where it goes depends on how OBS is installed.
 
@@ -183,7 +202,7 @@ Flatpak).
 Receivers connect back to the computer on UDP ports 60000-60099 (timing and audio).
 
 - Windows: if Windows Firewall is on, allow `overflow-helper.exe` inbound on those ports for
-  private networks. The installer (a later release) adds that rule.
+  private networks. The [installer](#windows) adds that rule.
 - macOS: if the macOS firewall is on, allow `overflow-helper` when asked (or add it under
   **System Settings > Network > Firewall > Options**).
 - Linux: if a firewall is on (ufw, firewalld), allow UDP 60000-60099 inbound from the receivers'
