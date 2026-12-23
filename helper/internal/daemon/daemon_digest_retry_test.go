@@ -14,7 +14,7 @@ func TestRetryMirrorSetupAfterLateDigestChallenge(t *testing.T) {
 	var password string
 	retryErr := errors.New("retry result")
 
-	err := retryMirrorSetupAfterDigestChallenge(
+	err := retryAfterDigestChallenge(
 		fmt.Errorf("audio stream SETUP: %w", airplay.ErrCredentialsRequired),
 		func() (string, error) {
 			events = append(events, "wait")
@@ -45,7 +45,7 @@ func TestRetryMirrorSetupAfterLateDigestChallenge(t *testing.T) {
 func TestRetryMirrorSetupIgnoresOtherSetupErrors(t *testing.T) {
 	setupErr := errors.New("ordinary setup failure")
 	called := false
-	err := retryMirrorSetupAfterDigestChallenge(
+	err := retryAfterDigestChallenge(
 		setupErr,
 		func() (string, error) { called = true; return "", nil },
 		func(string) { called = true },
@@ -63,7 +63,7 @@ func TestRetryMirrorSetupStopsWhenCredentialWaitFails(t *testing.T) {
 	waitErr := errors.New("prompt cancelled")
 	var events []string
 	retries := 0
-	err := retryMirrorSetupAfterDigestChallenge(
+	err := retryAfterDigestChallenge(
 		airplay.ErrCredentialsRequired,
 		func() (string, error) {
 			events = append(events, "wait")
@@ -89,7 +89,7 @@ func TestRetryMirrorSetupStopsWhenCredentialWaitFails(t *testing.T) {
 func TestRetryMirrorSetupPromptsAndRetriesOnlyOnce(t *testing.T) {
 	prompts := 0
 	retries := 0
-	err := retryMirrorSetupAfterDigestChallenge(
+	err := retryAfterDigestChallenge(
 		airplay.ErrCredentialsRequired,
 		func() (string, error) { prompts++; return "wrong code", nil },
 		func(string) {},

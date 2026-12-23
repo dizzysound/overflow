@@ -81,7 +81,7 @@ func TestDropWithAutoReconnectFollowsBackoff(t *testing.T) {
 	devs := []Device{dev("A", "10.0.0.5")}
 	now := t0
 	for i, wait := range []time.Duration{time.Second, 2 * time.Second, 5 * time.Second, 10 * time.Second, 10 * time.Second} {
-		_, evs := m.Step(now, Snapshot{Devices: devs, LastError: "boom", LastErrorTarget: "10.0.0.5"})
+		_, evs := m.Step(now, Snapshot{Devices: devs, TargetErrors: map[string]string{"10.0.0.5": "boom"}})
 		if len(evs) != 1 || evs[0].State != RoomRetrying || evs[0].Error != "boom" {
 			t.Fatalf("drop %d: evs = %+v", i, evs)
 		}
@@ -234,7 +234,7 @@ func TestReceiverRejectionFailsDespiteAutoReconnect(t *testing.T) {
 	m := liveRoom(t, true)
 	devs := []Device{dev("A", "10.0.0.5")}
 	wantErr := "FairPlay setup failed: fp-setup: HTTP 403" + rejectionSuffix
-	_, evs := m.Step(t0, Snapshot{Devices: devs, LastError: "FairPlay setup failed: fp-setup: HTTP 403", LastErrorTarget: "10.0.0.5"})
+	_, evs := m.Step(t0, Snapshot{Devices: devs, TargetErrors: map[string]string{"10.0.0.5": "FairPlay setup failed: fp-setup: HTTP 403"}})
 	if len(evs) != 1 || evs[0].State != RoomFailed || evs[0].Error != wantErr {
 		t.Fatalf("evs = %+v, want failed with %q", evs, wantErr)
 	}
@@ -252,7 +252,7 @@ func TestReceiverRejectionFailsDespiteAutoReconnect(t *testing.T) {
 func TestOrdinaryDropWithAutoReconnectStillRetries(t *testing.T) {
 	m := liveRoom(t, true)
 	devs := []Device{dev("A", "10.0.0.5")}
-	_, evs := m.Step(t0, Snapshot{Devices: devs, LastError: "connect to 10.0.0.5:7000 failed: connection refused", LastErrorTarget: "10.0.0.5"})
+	_, evs := m.Step(t0, Snapshot{Devices: devs, TargetErrors: map[string]string{"10.0.0.5": "connect to 10.0.0.5:7000 failed: connection refused"}})
 	if len(evs) != 1 || evs[0].State != RoomRetrying || evs[0].Error != "connect to 10.0.0.5:7000 failed: connection refused" {
 		t.Fatalf("evs = %+v, want retrying unchanged", evs)
 	}
@@ -276,7 +276,7 @@ func TestFairPlayTimeoutDropFailsDespiteAutoReconnect(t *testing.T) {
 	devs := []Device{dev("A", "10.0.0.5")}
 	msg := "FairPlay setup failed: fp-setup phase 1 (m1): read tcp 10.0.0.5:7000: i/o timeout"
 	wantErr := msg + rejectionSuffix
-	_, evs := m.Step(t0, Snapshot{Devices: devs, LastError: msg, LastErrorTarget: "10.0.0.5"})
+	_, evs := m.Step(t0, Snapshot{Devices: devs, TargetErrors: map[string]string{"10.0.0.5": msg}})
 	if len(evs) != 1 || evs[0].State != RoomFailed || evs[0].Error != wantErr {
 		t.Fatalf("evs = %+v, want failed with %q (an intermittent TCP timeout during fp-setup must not be retried)", evs, wantErr)
 	}
@@ -311,5 +311,84 @@ func TestIsReceiverRejection(t *testing.T) {
 		if got := isReceiverRejection(c.msg); got != c.want {
 			t.Errorf("%s: isReceiverRejection(%q) = %v, want %v", c.name, c.msg, got, c.want)
 		}
+	}
+}
+
+func TestReceiverRetryDelay(t *testing.T) {
+	cases := []struct {
+		msg    string
+		want   time.Duration
+		wantOK bool
+	}{
+		{"transient pairing failed for password-protected receiver: pair-setup: pair-setup M2 backoff: RetryDelay 246s exceeds 30s limit", 251 * time.Second, true},
+		{"pair-setup M2 backoff: RetryDelay 38s exceeds 30s limit", 43 * time.Second, true},
+		{"disconnected", 0, true},
+		{"", 0, true},
+		{"RetryDelay 0s exceeds 30s limit", 0, true},
+		{"RetryDelay 86400s exceeds 30s limit", 24*time.Hour + 5*time.Second, true},
+		{"RetryDelay 86401s exceeds 30s limit", 0, false},
+		{"RetryDelay 9223372037s exceeds 30s limit", 0, false},           // wraps time.Duration
+		{"RetryDelay 18446744073709551615s exceeds 30s limit", 0, false}, // larger than int64
+	}
+	for _, c := range cases {
+		if got, ok := receiverRetryDelay(c.msg); got != c.want || ok != c.wantOK {
+			t.Errorf("receiverRetryDelay(%q) = %v, %v, want %v, %v", c.msg, got, ok, c.want, c.wantOK)
+		}
+	}
+}
+
+const lockoutMsg = "pair-setup M2 backoff: RetryDelay 246s exceeds 30s limit"
+
+func TestReceiverCooldownSurvivesAnotherRoomsFailure(t *testing.T) {
+	m := liveRoom(t, true)
+	devs := []Device{dev("A", "10.0.0.5")}
+	m.Step(t0, Snapshot{Devices: devs, TargetErrors: map[string]string{"10.0.0.5": lockoutMsg, "10.0.0.6": "boom"}})
+	if acts, _ := m.Step(t0.Add(250*time.Second), Snapshot{Devices: devs}); len(acts) != 0 {
+		t.Fatalf("reconnected inside the requested wait: %+v", acts)
+	}
+	if acts, _ := m.Step(t0.Add(251*time.Second), Snapshot{Devices: devs}); len(connects(acts)) != 1 {
+		t.Fatal("no reconnect after the requested wait")
+	}
+}
+
+func TestReceiverCooldownSurvivesRediscovery(t *testing.T) {
+	m := liveRoom(t, true)
+	devs := []Device{dev("A", "10.0.0.5")}
+	m.Step(t0, Snapshot{Devices: devs, TargetErrors: map[string]string{"10.0.0.5": lockoutMsg}})
+	_, evs := m.Step(t0.Add(10*time.Second), Snapshot{})
+	if lastState(t, evs, "A") != RoomOffline {
+		t.Fatalf("evs = %+v", evs)
+	}
+	acts, evs := m.Step(t0.Add(20*time.Second), Snapshot{Devices: devs})
+	if len(acts) != 0 || lastState(t, evs, "A") != RoomRetrying {
+		t.Fatalf("rediscovery inside the requested wait: acts = %+v, evs = %+v", acts, evs)
+	}
+	if acts, _ := m.Step(t0.Add(250*time.Second), Snapshot{Devices: devs}); len(acts) != 0 {
+		t.Fatalf("reconnected inside the requested wait: %+v", acts)
+	}
+	if acts, _ := m.Step(t0.Add(251*time.Second), Snapshot{Devices: devs}); len(connects(acts)) != 1 {
+		t.Fatal("no reconnect after the requested wait")
+	}
+}
+
+func TestReconnectOverridesReceiverCooldown(t *testing.T) {
+	m := liveRoom(t, true)
+	devs := []Device{dev("A", "10.0.0.5")}
+	m.Step(t0, Snapshot{Devices: devs, TargetErrors: map[string]string{"10.0.0.5": lockoutMsg}})
+	m.Reconnect("A")
+	if acts, _ := m.Step(t0.Add(time.Second), Snapshot{Devices: devs}); len(connects(acts)) != 1 {
+		t.Fatal("Reconnect did not connect")
+	}
+}
+
+func TestUnusableReceiverDelayPausesReconnect(t *testing.T) {
+	m := liveRoom(t, true)
+	devs := []Device{dev("A", "10.0.0.5")}
+	_, evs := m.Step(t0, Snapshot{Devices: devs, TargetErrors: map[string]string{"10.0.0.5": "RetryDelay 18446744073709551615s exceeds 30s limit"}})
+	if lastState(t, evs, "A") != RoomFailed {
+		t.Fatalf("evs = %+v", evs)
+	}
+	if acts, _ := m.Step(t0.Add(time.Hour), Snapshot{Devices: devs}); len(acts) != 0 {
+		t.Fatalf("reconnected automatically: %+v", acts)
 	}
 }

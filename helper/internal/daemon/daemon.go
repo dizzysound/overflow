@@ -351,6 +351,7 @@ type Daemon struct {
 	captureStartMu  sync.Mutex                             // serializes exact-size group publication/encoder startup
 	lastError       string                                 // most recent asynchronous stream failure
 	lastErrorTarget string                                 // target associated with lastError; empty for capture-wide errors
+	targetErrors    map[string]string                      // each target's latest stream failure, kept until that target is retried
 
 	discoverCancel context.CancelFunc
 	listener       net.Listener
@@ -775,18 +776,31 @@ func requiredPairingCredentialKind(info *airplay.ReceiverInfo) CredentialKind {
 }
 
 // forcedFullPairing marks the case where a modern receiver must run an
-// explicit PIN pairing because a saved record has no receiver key to verify.
+// explicit PIN pairing: a saved record has no receiver key to verify, or the
+// receiver is a Mac that wants both a PIN and a password.
 const forcedFullPairing CredentialKind = "forced-pin"
 
 // fullPairingKind picks the pairing path. Legacy password and PIN receivers
 // keep their own path. Otherwise a saved record with no trust material forces
 // full pairing instead of transient pairing.
+//
+// A Mac with "Require password" on advertises the password and one-time pairing
+// bits together. A Mac14,2 rejected every transient attempt and counted each one
+// as a wrong code: after a few it locked pairing, and the wait doubled each time
+// (64 s up to 1024 s seen, days apart). A transient attempt first then locks out
+// the PIN that follows it, so go straight to the PIN.
 func fullPairingKind(info *airplay.ReceiverInfo, needFullPairing bool) CredentialKind {
 	kind := requiredPairingCredentialKind(info)
-	if kind == "" && needFullPairing {
+	if kind == "" && (needFullPairing || macWantsPIN(info)) {
 		return forcedFullPairing
 	}
 	return kind
+}
+
+// macWantsPIN reports whether the receiver is a Mac that pairs with an
+// on-screen code.
+func macWantsPIN(info *airplay.ReceiverInfo) bool {
+	return info.IsMac() && info.RequiresPINPairing()
 }
 
 func restoreSavedPairing(client *airplay.AirPlayClient, saved *airplay.SavedCredentials) error {
@@ -967,6 +981,7 @@ func (d *Daemon) pendingCredentialTargetsLocked() []string {
 // connection failure before a control client has a chance to report it.
 // Must be called with d.mu held.
 func (d *Daemon) clearLastErrorForTargetLocked(target string) {
+	delete(d.targetErrors, target)
 	if d.lastErrorTarget == "" || d.lastErrorTarget == target {
 		d.lastError = ""
 		d.lastErrorTarget = ""
@@ -1006,6 +1021,10 @@ func (d *Daemon) connectAndStream(ctx context.Context, entry *activeStream, targ
 		if failure != "" {
 			d.lastError = failure
 			d.lastErrorTarget = target
+			if d.targetErrors == nil {
+				d.targetErrors = make(map[string]string)
+			}
+			d.targetErrors[target] = failure
 		}
 		cleanup := d.detachStreamLocked(target)
 		d.mu.Unlock()
@@ -1287,7 +1306,13 @@ func (d *Daemon) connectAndStream(ctx context.Context, entry *activeStream, targ
 				log.Printf("[daemon] transient pairing failed: %v", err)
 				// A modern fixed password is an HTTP Digest credential, not an SRP
 				// secret. Do not turn a transient failure into an invalid full setup.
-				if info.RequiresPassword() {
+				// A receiver that advertises the password and one-time pairing bits
+				// together and refuses the transient secret needs the on-screen PIN
+				// for pairing, then the password for Digest. (Macs go to the PIN
+				// directly, see fullPairingKind.)
+				// Other failures (a lockout, a transport error) must not open a PIN.
+				needsPIN := info.RequiresPINPairing() && errors.Is(err, airplay.ErrPairingRejected)
+				if info.RequiresPassword() && !needsPIN {
 					removeStream(fmt.Sprintf("transient pairing failed for password-protected receiver: %v", err))
 					return
 				}
@@ -1297,7 +1322,11 @@ func (d *Daemon) connectAndStream(ctx context.Context, entry *activeStream, targ
 					removeStream(fmt.Sprintf("reconnect for credential pairing failed: %v", err))
 					return
 				}
-				if err := pairWithCredential(CredentialKindPIN); err != nil {
+				pairWithPIN := func() error { return pairWithCredential(CredentialKindPIN) }
+				if info.RequiresPassword() {
+					pairWithPIN = pairWithSeparatePIN
+				}
+				if err := pairWithPIN(); err != nil {
 					removeStream(err.Error())
 					return
 				}
@@ -1307,21 +1336,33 @@ func (d *Daemon) connectAndStream(ctx context.Context, entry *activeStream, targ
 		}
 	}
 
+	setPlaybackPassword := func(value string) {
+		credential = value
+		client.SetPassword(value)
+	}
+
 	// A configured playback password is independent from pair-verify. A saved or
 	// transient pairing may succeed without it, but SETUP will later issue a
 	// Digest challenge. Obtain the password once now and retain it for that retry.
-	if info.RequiresPassword() && credential == "" {
+	// A Mac paired with its on-screen code may advertise the password and never
+	// challenge for it, so there the prompt waits for a real challenge.
+	if info.RequiresPassword() && credential == "" && !macWantsPIN(info) {
 		value, err := waitForCredential(CredentialKindPassword)
 		if err != nil {
 			removeStream(fmt.Sprintf("wait for password: %v", err))
 			return
 		}
-		credential = value
-		client.SetPassword(credential)
+		setPlaybackPassword(value)
 	}
 
 	// FairPlay setup
-	if err := client.FairPlaySetup(ctx); err != nil {
+	err = retryAfterDigestChallenge(
+		client.FairPlaySetup(ctx),
+		func() (string, error) { return waitForCredential(CredentialKindPassword) },
+		setPlaybackPassword,
+		func() error { return client.FairPlaySetup(ctx) },
+	)
+	if err != nil {
 		if !errors.Is(err, airplay.ErrFairPlayUnsupported) {
 			removeStream(fmt.Sprintf("FairPlay setup failed: %v", err))
 			return
@@ -1424,13 +1465,10 @@ func (d *Daemon) connectAndStream(ctx context.Context, entry *activeStream, targ
 	}
 
 	session, err := client.SetupMirrorWithCalibratedVideoPreparation(ctx, streamCfg, prepareVideo)
-	err = retryMirrorSetupAfterDigestChallenge(
+	err = retryAfterDigestChallenge(
 		err,
 		func() (string, error) { return waitForCredential(CredentialKindPassword) },
-		func(value string) {
-			credential = value
-			client.SetPassword(value)
-		},
+		setPlaybackPassword,
 		func() error {
 			if selectedCaptureKey.codec != "" {
 				streamCfg.VideoCodec = selectedCaptureKey.codec
@@ -1581,12 +1619,12 @@ func (d *Daemon) connectAndStream(ctx context.Context, entry *activeStream, targ
 	log.Printf("[daemon] stream ended for %s", target)
 }
 
-// retryMirrorSetupAfterDigestChallenge handles receivers which reveal a
-// configured playback password only when SETUP is attempted. It deliberately
+// retryAfterDigestChallenge handles receivers which reveal a configured
+// playback password only when FairPlay setup or SETUP is attempted. It deliberately
 // retries once on the existing paired/FairPlay connection: a rejected Digest
 // request has not created receiver-side media state, and reconnecting would
 // discard both the cached challenge and the completed handshakes.
-func retryMirrorSetupAfterDigestChallenge(
+func retryAfterDigestChallenge(
 	setupErr error,
 	waitForPassword func() (string, error),
 	setPassword func(string),

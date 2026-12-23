@@ -30,6 +30,11 @@ import (
 // so a caller must start the PIN display instead of probing transient setup.
 var ErrPINRequired = errors.New("receiver requires PIN pairing")
 
+// ErrPairingRejected indicates that the receiver answered pair-setup with the
+// TLV authentication error: it verifies against a different secret from the one
+// this attempt used. Transient callers can recover by asking for a PIN.
+var ErrPairingRejected = errors.New("receiver rejected the pairing secret")
+
 // ErrServerIdentityMismatch indicates that a receiver's presented identity or
 // signature does not match its pinned or expected Ed25519 key.
 var ErrServerIdentityMismatch = errors.New("receiver identity mismatch")
@@ -75,6 +80,7 @@ const (
 )
 
 const (
+	pairingErrorAuth          = 2
 	pairingErrorBackoff       = 3
 	pairSetupBackoffRetries   = 3
 	pairSetupMaximumRetryWait = 30 * time.Second
@@ -471,6 +477,9 @@ func exchangePairSetupM1(ctx context.Context, send func() ([]byte, error)) (map[
 		if !hasErr {
 			return m2, nil
 		}
+		if code == pairingErrorAuth {
+			return nil, fmt.Errorf("pair-setup M2 error: %s (%d): %w", pairingErrorName(code), code, ErrPairingRejected)
+		}
 		if code != pairingErrorBackoff {
 			return nil, fmt.Errorf("pair-setup M2 error: %s (%d)", pairingErrorName(code), code)
 		}
@@ -634,6 +643,9 @@ func (c *AirPlayClient) completeSRPExchange(ctx context.Context, pin string, sal
 
 	m4 := tlv8Decode(m4Bytes)
 	if code, ok := tlvErrorCode(m4); ok {
+		if code == pairingErrorAuth {
+			return fmt.Errorf("pair-setup M4 error: %d: %w", code, ErrPairingRejected)
+		}
 		return fmt.Errorf("pair-setup M4 error: %d", code)
 	}
 

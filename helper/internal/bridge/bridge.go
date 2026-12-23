@@ -350,7 +350,7 @@ func snapshotFrom(s daemon.Snapshot, extra []Device) Snapshot {
 		d.DeviceID = strings.ToUpper(d.DeviceID)
 		byID[d.DeviceID] = d
 	}
-	out := Snapshot{LastError: s.LastError, LastErrorTarget: s.LastErrorTarget}
+	out := Snapshot{TargetErrors: s.TargetErrors}
 	for _, d := range byID {
 		out.Devices = append(out.Devices, d)
 	}

@@ -31,6 +31,11 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 - On macOS, the check boxes in the dock and in the "Disconnect this TV during these scenes" list are
   visible again. The rows had a blank space where the box belongs.
+- Pairing with a Mac that has "Require password" on. Overflow now asks for the code the Mac shows, and
+  for the AirPlay password only if the Mac asks for it. It makes no attempt without the code first,
+  because the Mac counts that as a wrong code and locks pairing. (Seen live on one Mac, model Mac14,2,
+  which never asked for the password.)
+- When a receiver asks for a wait before the next pairing attempt, Overflow waits that long.
 
 ### Changed
 

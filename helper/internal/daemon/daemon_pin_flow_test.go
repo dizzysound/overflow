@@ -319,6 +319,199 @@ func TestSubmittedPasswordCompletesPairingWithoutSecondPrompt(t *testing.T) {
 	}
 }
 
+// A receiver that is not a Mac, advertises both status bits and refuses
+// transient pairing: the daemon must ask for the PIN, then separately for the password.
+func TestPasswordAndPINReceiverFallsBackToPINThenPassword(t *testing.T) {
+	const pin, password = "4827", "playback secret"
+	server, err := airplay.NewReceiverServer(airplay.ReceiverConfig{
+		ListenAddress:  "127.0.0.1:0",
+		Profile:        airplay.ReceiverProfileModern,
+		Auth:           airplay.ReceiverAuthPINDigest,
+		Code:           pin,
+		DigestPassword: password,
+		Logger:         log.New(io.Discard, "", 0),
+	})
+	if err != nil {
+		t.Fatalf("create receiver: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { _ = server.Serve(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		_ = server.Close()
+	})
+
+	addr := server.Addr().(*net.TCPAddr)
+	d, err := New(Config{
+		CredBackend: "file",
+		CredFile:    filepath.Join(t.TempDir(), "credentials.json"),
+		NoAudio:     true,
+		TestMode:    true,
+	})
+	if err != nil {
+		t.Fatalf("create daemon: %v", err)
+	}
+	t.Cleanup(d.Shutdown)
+
+	waitForKind := func(want CredentialKind) {
+		t.Helper()
+		deadline := time.Now().Add(8 * time.Second)
+		for {
+			status := d.handleStatus()
+			if status.NeedsCredential && status.CredentialKind == want {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("no %s prompt: status %+v, receiver stats %+v", want, status, server.Stats())
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+
+	if r := d.handleConnect(Request{Cmd: "connect", Target: addr.IP.String(), Port: addr.Port}); !r.OK {
+		t.Fatalf("connect rejected: %+v", r)
+	}
+	waitForKind(CredentialKindPIN)
+	if starts := server.Stats().PINStarts; starts != 1 {
+		t.Fatalf("PIN-start requests = %d, want 1", starts)
+	}
+	if r := d.handleConnect(Request{Cmd: "connect", Pin: pin}); !r.OK {
+		t.Fatalf("PIN rejected: %+v", r)
+	}
+	// The password prompt opens only after PIN pair-setup and pair-verify pass.
+	waitForKind(CredentialKindPassword)
+	if got := server.Stats().PairVerify; got != 2 {
+		t.Fatalf("pair-verify requests = %d, want 2", got)
+	}
+}
+
+// A Mac counts a refused transient attempt as a wrong code and then locks out the
+// PIN. The daemon must open the PIN first and send no pair-setup before the user
+// has typed it. Flags and features are those of a real Mac14,2.
+func TestMacWithPasswordAndPINSendsNoTransientAttempt(t *testing.T) {
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer listener.Close()
+	infoBody, err := plist.Marshal(map[string]any{
+		"name":        "Password Mac",
+		"model":       "Mac14,2",
+		"deviceID":    "00:11:22:33:44:88",
+		"features":    uint64(4041787006739533781),
+		"statusFlags": uint64(644),
+	}, plist.BinaryFormat)
+	if err != nil {
+		t.Fatalf("encode /info response: %v", err)
+	}
+	requestSeen := make(chan pinFlowRequest, 3)
+	serverDone := make(chan pinFlowServerResult, 1)
+	// Fails unless the requests are exactly /info, /pair-pin-start, /pair-setup.
+	go runPINFlowReceiver(listener, infoBody, requestSeen, serverDone)
+
+	d, err := New(Config{
+		CredBackend: "file",
+		CredFile:    filepath.Join(t.TempDir(), "credentials.json"),
+		NoAudio:     true,
+	})
+	if err != nil {
+		t.Fatalf("create daemon: %v", err)
+	}
+	t.Cleanup(d.Shutdown)
+	addr := listener.Addr().(*net.TCPAddr)
+	if r := d.handleConnect(Request{Cmd: "connect", Target: addr.IP.String(), Port: addr.Port}); !r.OK {
+		t.Fatalf("connect rejected: %+v", r)
+	}
+	pinFlowNextRequest(t, requestSeen)
+	if got := pinFlowNextRequest(t, requestSeen); got.path != "/pair-pin-start" {
+		t.Fatalf("request after /info = %s, want /pair-pin-start", got.path)
+	}
+	pinFlowWaitForState(t, d, StatePINRequired)
+	if status := d.handleStatus(); status.CredentialKind != CredentialKindPIN {
+		t.Fatalf("credential kind = %q, want PIN", status.CredentialKind)
+	}
+	select {
+	case got := <-requestSeen:
+		t.Fatalf("%s sent before the user typed the PIN", got.path)
+	case <-time.After(100 * time.Millisecond):
+	}
+	if r := d.handleConnect(Request{Cmd: "connect", Pin: "4827"}); !r.OK {
+		t.Fatalf("PIN rejected: %+v", r)
+	}
+	setup := pinFlowNextRequest(t, requestSeen)
+	if setup.path != "/pair-setup" || pinFlowTLVValue(setup.body, 0x13) != nil {
+		t.Fatalf("request after the PIN = %s %x, want a non-transient /pair-setup", setup.path, setup.body)
+	}
+	if result := pinFlowServerResultWithin(t, serverDone); result.err != nil {
+		t.Fatalf("scripted receiver: %v", result.err)
+	}
+	pinFlowWaitForState(t, d, StateIdle)
+}
+
+// A lockout must be reported, not answered with a PIN prompt: the receiver would
+// refuse the PIN too.
+func TestPasswordAndPINReceiverLockoutDoesNotStartPIN(t *testing.T) {
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer listener.Close()
+	infoBody, err := plist.Marshal(map[string]any{
+		"name":        "Locked TV",
+		"model":       "AppleTV-Test",
+		"deviceID":    "00:11:22:33:44:77",
+		"features":    uint64(0x38174FDE4A7FCFD5),
+		"statusFlags": uint64(0x284),
+	}, plist.BinaryFormat)
+	if err != nil {
+		t.Fatalf("encode /info response: %v", err)
+	}
+	extraConnection := make(chan struct{}, 1)
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		reader := bufio.NewReader(conn)
+		// M2: state 2, error 3 (backoff), RetryDelay 63 s.
+		for _, body := range [][]byte{infoBody, {0x06, 1, 2, 0x07, 1, 3, 0x08, 1, 63}} {
+			request, err := readPINFlowRequest(conn, reader)
+			if err != nil {
+				return
+			}
+			_ = writePINFlowResponse(conn, request.headers["cseq"], 200, "application/octet-stream", body)
+		}
+		if next, err := listener.Accept(); err == nil {
+			next.Close()
+			extraConnection <- struct{}{}
+		}
+	}()
+
+	d, err := New(Config{
+		CredBackend: "file",
+		CredFile:    filepath.Join(t.TempDir(), "credentials.json"),
+		NoAudio:     true,
+	})
+	if err != nil {
+		t.Fatalf("create daemon: %v", err)
+	}
+	t.Cleanup(d.Shutdown)
+	addr := listener.Addr().(*net.TCPAddr)
+	if r := d.handleConnect(Request{Cmd: "connect", Target: addr.IP.String(), Port: addr.Port}); !r.OK {
+		t.Fatalf("connect rejected: %+v", r)
+	}
+	pinFlowWaitForState(t, d, StateIdle)
+	if got := d.handleStatus().Error; !strings.Contains(got, "RetryDelay 63s") {
+		t.Fatalf("status error = %q, want the receiver's RetryDelay", got)
+	}
+	select {
+	case <-extraConnection:
+		t.Fatal("daemon reconnected to a locked-out receiver")
+	default:
+	}
+}
+
 func runPINFlowReceiver(listener net.Listener, infoBody []byte, requestSeen chan<- pinFlowRequest, done chan<- pinFlowServerResult) {
 	result := pinFlowServerResult{}
 	finish := func(err error) {
