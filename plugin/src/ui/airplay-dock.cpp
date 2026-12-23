@@ -4,6 +4,7 @@
 #include "airplay-dock.hpp"
 
 #include "add-display-dialog.hpp"
+#include "cant-see-tv-dialog.hpp"
 #include "credential-dialog.hpp"
 #include "display-settings-dialog.hpp"
 #include "sync-test-dialog.hpp"
@@ -259,6 +260,11 @@ AirPlayDock::AirPlayDock(DockBackend *backend, QWidget *parent) : QWidget(parent
 	hint_palette.setColor(QPalette::WindowText, hint_palette.color(QPalette::Disabled, QPalette::WindowText));
 	hint_->setPalette(hint_palette);
 
+	cant_see_ = new QPushButton(QStringLiteral("Can't see my TV?"));
+	cant_see_->setObjectName(QStringLiteral("cantSeeTv"));
+	cant_see_->setFlat(true);
+	cant_see_->setToolTip(QStringLiteral("Check your network and find out why a TV does not appear"));
+
 	setMinimumSize(420, 260);
 
 	auto *layout = new QVBoxLayout(this);
@@ -268,6 +274,7 @@ AirPlayDock::AirPlayDock(DockBackend *backend, QWidget *parent) : QWidget(parent
 	layout->addWidget(status_);
 	layout->addWidget(tree_);
 	layout->addWidget(hint_);
+	layout->addWidget(cant_see_, 0, Qt::AlignLeft);
 
 	connect(start_stop_, &QPushButton::clicked, this, [this] {
 		if (backend_->running())
@@ -277,6 +284,7 @@ AirPlayDock::AirPlayDock(DockBackend *backend, QWidget *parent) : QWidget(parent
 		refresh();
 	});
 	connect(add, &QPushButton::clicked, this, [this] { add_display(); });
+	connect(cant_see_, &QPushButton::clicked, this, [this] { open_cant_see_tv(); });
 	connect(settings, &QPushButton::clicked, this, [this] { open_global_settings(); });
 	connect(display_settings_, &QPushButton::clicked, this, [this] {
 		const QTreeWidgetItem *current = tree_->currentItem();
@@ -484,6 +492,17 @@ void AirPlayDock::open_global_settings()
 				    [this] { return backend_->diagnostics_report(); });
 	if (dialog.exec() == QDialog::Accepted)
 		backend_->update_global(dialog.result_settings());
+}
+
+void AirPlayDock::open_cant_see_tv()
+{
+	// Only displays the helper sees right now count; saved but offline ones are no evidence.
+	int seen_now = 0;
+	for (const auto &row : backend_->rows())
+		if (row.discovered)
+			++seen_now;
+	CantSeeTvDialog dialog(seen_now, [this] { add_display(); }, this);
+	dialog.exec();
 }
 
 void AirPlayDock::add_display()
