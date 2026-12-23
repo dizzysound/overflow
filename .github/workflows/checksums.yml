@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Christopher Gillespie
+
+name: checksums
+
+# Adds SHA256SUMS to a release. The release packages are built and attached by hand (the macOS
+# ones are signed on a Mac), so this runs on the published release and covers every asset.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to checksum (for example v0.3.0)
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  sha256sums:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - name: Download the assets and write SHA256SUMS
+        run: |
+          mkdir assets
+          cd assets
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*' --skip-existing
+          rm -f SHA256SUMS
+          sha256sum -- * > ../SHA256SUMS
+          cat ../SHA256SUMS
+      - name: Upload SHA256SUMS
+        run: gh release upload "$TAG" SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber

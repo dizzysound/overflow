@@ -107,6 +107,11 @@ GlobalSettingsDialog::GlobalSettingsDialog(const airplay::GlobalSettings &global
 	verbose_log_->setChecked(global.verbose_helper_log);
 	adv_form->addRow(verbose_log_);
 
+	notify_drop_ = new QCheckBox(QStringLiteral("Show a desktop notification when a display drops"));
+	notify_drop_->setObjectName(QStringLiteral("notifyDrop"));
+	notify_drop_->setChecked(global.notify_on_drop);
+	adv_form->addRow(notify_drop_);
+
 	auto *note = new QLabel(QStringLiteral("Changing the delay, clock matching, small-format sound or detailed logging restarts Overflow's background program."));
 	note->setWordWrap(true);
 	adv_form->addRow(note);
@@ -140,6 +145,7 @@ airplay::GlobalSettings GlobalSettingsDialog::result_settings() const
 	g.timing = static_cast<TimingMode>(timing_->currentData().toInt());
 	g.eld_encoder = eld_->isChecked();
 	g.verbose_helper_log = verbose_log_->isChecked();
+	g.notify_on_drop = notify_drop_->isChecked();
 	return g;
 }
 
