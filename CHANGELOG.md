@@ -7,6 +7,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- OBS hotkeys and obs-websocket vendor requests (vendor `overflow`) for blank all, restore, start
+  all, stop all, per-display on and off, per-location on and off, and a read-only status. See
+  "Remote control" in the README.
 - Each release gets a `SHA256SUMS` file covering every asset.
 - A red banner in the dock names a display that stopped getting the stream and says why, and a
   count shows how many selected displays are live. A display that CeilingGuard reconnects shows as
