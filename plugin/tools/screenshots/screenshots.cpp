@@ -191,6 +191,7 @@ int main(int argc, char **argv)
 		});
 		banner->check_now({});
 		banner->whats_new_button()->setChecked(true);
+		dock.resize(560, 640); // room for the notice above the full dock
 		ok &= save(dock, out + QStringLiteral("/dock-update.png"));
 	}
 
@@ -201,7 +202,8 @@ int main(int argc, char **argv)
 	display_dialog.adjustSize();
 	ok &= save(display_dialog, out + QStringLiteral("/display-settings.png"));
 
-	GlobalSettingsDialog global_dialog(backend.settings().global, backend.available_encoders());
+	GlobalSettingsDialog global_dialog(backend.settings().global, backend.available_encoders(), nullptr, {},
+					   [](bool, std::function<void(QString)>) {}); // enables Check now
 	global_dialog.adjustSize();
 	ok &= save(global_dialog, out + QStringLiteral("/settings.png"));
 
