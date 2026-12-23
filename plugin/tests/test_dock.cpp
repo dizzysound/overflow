@@ -60,6 +60,8 @@ public:
 	std::string status_text() const override { return running_ ? "Live (obs_x264)" : "Stopped"; }
 	std::string count_text() const override { return count_; }
 	std::string drop_banner() const override { return banner_; }
+	bool drop_banner_is_notice() const override { return notice_; }
+	bool notice_ = false;
 	std::string count_, banner_;
 	std::vector<std::string> available_encoders() const override { return {"obs_x264", "obs_nvenc_h264_tex"}; }
 	std::vector<std::string> scene_names() const override { return {"Stage", "Lobby Wide"}; }
@@ -358,6 +360,10 @@ TEST_CASE("the drop banner and the live count show only when the backend has som
 	CHECK_FALSE(dock.count_label()->isHidden());
 	CHECK(dock.count_label()->text() == QStringLiteral("1 of 2 displays live"));
 
+	CHECK(dock.banner_label()->styleSheet().contains(QStringLiteral("#b3261e")));
+	b.notice_ = true;
+	dock.refresh();
+	CHECK(dock.banner_label()->styleSheet().contains(QStringLiteral("#8a5a00")));
 	b.banner_.clear();
 	dock.refresh();
 	CHECK(dock.banner_label()->isHidden());

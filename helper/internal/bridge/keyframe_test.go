@@ -58,11 +58,16 @@ func TestKeyframeThrottleTrailingEdgeCarriesLastRequest(t *testing.T) {
 	th := newKeyframeThrottle(kfWindow, r.emit)
 	defer th.stop()
 	th.request("A", "join")
-	time.Sleep(30 * time.Millisecond)
 	th.request("B", "backlog")
 	if got := r.snapshot(); !eq(got, []string{"A:join"}) {
 		t.Fatalf("before window end emits = %v, want only the leading one", got)
 	}
+	// A loaded runner can fire the timer late, so wait for the trailing emit.
+	deadline := time.Now().Add(5 * time.Second)
+	for len(r.snapshot()) < 2 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	// One more window, so that a second trailing emit would show.
 	time.Sleep(kfWindow + 100*time.Millisecond)
 	if got := r.snapshot(); !eq(got, []string{"A:join", "B:backlog"}) {
 		t.Fatalf("emits = %v, want leading then one trailing B:backlog", got)
