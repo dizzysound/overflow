@@ -91,7 +91,9 @@ To check a download, get `SHA256SUMS` from the same release and compare (macOS:
 `shasum -a 256 -c SHA256SUMS --ignore-missing`; Linux: `sha256sum -c --ignore-missing SHA256SUMS`;
 Windows: `Get-FileHash <file>` and compare with the line in `SHA256SUMS`).
 
-Start OBS and open **Docks > Overflow**. Full instructions, upgrade steps and troubleshooting are in
+New to Overflow? The [volunteer guide](docs/volunteer-guide.md) takes you from install to a running
+room in about 10 minutes and has a Sunday-morning checklist. Start OBS and open **Docks > Overflow**.
+Full instructions, upgrade steps and troubleshooting are in
 [`plugin/README.md`](plugin/README.md).
 
 ## How it works
