@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Christopher Gillespie
 
 #include "airplay-dock.hpp"
+#include "check-delegate.hpp"
 
 #include "add-display-dialog.hpp"
 #include "credential-dialog.hpp"
@@ -220,6 +221,7 @@ AirPlayDock::AirPlayDock(DockBackend *backend, QWidget *parent) : QWidget(parent
 
 	tree_ = new DisplayTree;
 	tree_->setObjectName(QStringLiteral("displays"));
+	fix_item_check_boxes(tree_);
 	tree_->setColumnCount(4);
 	tree_->setHeaderLabels({QStringLiteral("Display"), QStringLiteral("Status"), QStringLiteral("Audio"), QString()});
 	tree_->setContextMenuPolicy(Qt::CustomContextMenu);

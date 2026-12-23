@@ -21,6 +21,11 @@ and versions follow [Semantic Versioning](https://semver.org/).
   count shows how many selected displays are live. A display that CeilingGuard reconnects shows as
   a short "reconnecting" notice. Optional desktop notification (Settings, Advanced; off by default).
 
+### Fixed
+
+- On macOS, the check boxes in the dock and in the "Disconnect this TV during these scenes" list are
+  visible again. The rows had a blank space where the box belongs.
+
 ### Changed
 
 - The README install text says the macOS `.zip` is notarized and the `.pkg` is not signed.
