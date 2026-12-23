@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Christopher Gillespie
 
 #include "airplay-dock.hpp"
+#include "check-delegate.hpp"
 
 #include "add-display-dialog.hpp"
 #include "credential-dialog.hpp"
@@ -208,7 +209,6 @@ AirPlayDock::AirPlayDock(DockBackend *backend, QWidget *parent) : QWidget(parent
 	banner_->setObjectName(QStringLiteral("dropBanner"));
 	banner_->setTextFormat(Qt::PlainText);
 	banner_->setWordWrap(true);
-	banner_->setStyleSheet(QStringLiteral("QLabel { background: #b3261e; color: white; font-weight: bold; padding: 6px; }"));
 	banner_->hide();
 
 	count_ = new QLabel;
@@ -220,6 +220,7 @@ AirPlayDock::AirPlayDock(DockBackend *backend, QWidget *parent) : QWidget(parent
 
 	tree_ = new DisplayTree;
 	tree_->setObjectName(QStringLiteral("displays"));
+	fix_item_check_boxes(tree_);
 	tree_->setColumnCount(4);
 	tree_->setHeaderLabels({QStringLiteral("Display"), QStringLiteral("Status"), QStringLiteral("Audio"), QString()});
 	tree_->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -306,6 +307,12 @@ void AirPlayDock::refresh()
 	// Before the edit check below: the banner must not wait for a rename.
 	const QString banner = QString::fromStdString(backend_->drop_banner());
 	banner_->setText(banner);
+	// Red for a drop, amber for a planned reconnect.
+	const QString style = QStringLiteral("QLabel { background: %1; color: white; font-weight: bold; padding: 6px; }")
+				      .arg(backend_->drop_banner_is_notice() ? QStringLiteral("#8a5a00")
+									     : QStringLiteral("#b3261e"));
+	if (banner_->styleSheet() != style)
+		banner_->setStyleSheet(style);
 	banner_->setVisible(!banner.isEmpty());
 	const QString count = QString::fromStdString(backend_->count_text());
 	count_->setText(count);

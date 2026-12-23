@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Christopher Gillespie
 
 #include "display-settings-dialog.hpp"
+#include "check-delegate.hpp"
 
 #include "airplay/lead_policy.hpp"
 
@@ -180,6 +181,7 @@ DisplaySettingsDialog::DisplaySettingsDialog(const airplay::DisplaySettings &dis
 
 	skip_scenes_ = new QListWidget;
 	skip_scenes_->setObjectName(QStringLiteral("skipScenes"));
+	fix_item_check_boxes(skip_scenes_);
 	const auto add_scene = [this, &display](const std::string &name, bool missing) {
 		const QString text = QString::fromStdString(name);
 		auto *item = new QListWidgetItem(missing ? text + QStringLiteral(" (not in this scene collection)") : text);

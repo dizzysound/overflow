@@ -62,6 +62,7 @@ public:
 	std::string status_text() const override;
 	std::string count_text() const override { return drops_.count_text(); }
 	std::string drop_banner() const override { return drops_.banner_text(); }
+	bool drop_banner_is_notice() const override { return drops_.banner_is_notice(); }
 	std::vector<std::string> available_encoders() const override;
 	std::vector<std::string> scene_names() const override;
 	bool can_remember_passwords() const override;
