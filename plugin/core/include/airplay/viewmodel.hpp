@@ -8,6 +8,7 @@
 #include "airplay/events.hpp"
 #include "airplay/secret.hpp"
 #include "airplay/settings.hpp"
+#include "airplay/sync_test.hpp"
 
 #include <functional>
 #include <map>
@@ -87,6 +88,15 @@ public:
 	// next connects.
 	bool session_restartable(const std::string &device_id) const;
 
+	// The sync test (protocol revision 1.6). start_sync_test sends nothing, and
+	// records why, unless the display is live and the helper supports the test;
+	// it returns whether the command was sent. The helper ends a test by itself
+	// after kSyncTestSeconds, and a display that leaves the live state ends it
+	// here too.
+	bool start_sync_test(const std::string &device_id);
+	void stop_sync_test(const std::string &device_id);
+	SyncTestStatus sync_test_status(const std::string &device_id) const;
+
 	// value empty = the operator cancelled the prompt. For a password with
 	// remember=true: stores the encrypted blob in settings when the protector
 	// is available and protect() succeeds (also keeping it in the in-memory
@@ -120,6 +130,8 @@ private:
 	PromptSink prompt_;
 	std::map<std::string, Device> devices_;
 	std::map<std::string, DisplayEvent> states_;
+	std::map<std::string, SyncTestStatus> sync_tests_;
+	bool sync_test_capable_ = false; // the helper's ready event lists "sync_test"
 	std::set<std::string> auto_answered_; // password prompts answered from a cache this episode
 	std::set<std::string> prompted_;      // prompts currently shown to the operator
 	std::map<std::string, std::string> memory_passwords_; // R6: session-only cache, never written to disk

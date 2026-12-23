@@ -56,6 +56,14 @@ public:
 	// Clears the saved (and in-memory cached) AirPlay password without
 	// touching the pairing.
 	virtual void forget_password(const std::string &device_id) = 0;
+	// The per-display sync test: a test picture with a flash and a matching
+	// click, sent to this display only. start returns false, and the status says
+	// why, when the display is not live or the helper cannot run it.
+	virtual bool start_sync_test(const std::string &device_id) = 0;
+	virtual void stop_sync_test(const std::string &device_id) = 0;
+	virtual airplay::SyncTestStatus sync_test_status(const std::string &device_id) const = 0;
+	// The TV delay in use for the display, and how to change it.
+	virtual std::string sync_test_delay_text(const std::string &device_id) const = 0;
 	// value empty = the operator cancelled the prompt.
 	virtual void answer_credential(const std::string &device_id, const std::string &value, bool remember) = 0;
 };

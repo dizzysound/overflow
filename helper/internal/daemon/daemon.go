@@ -248,6 +248,7 @@ type activeStream struct {
 	audioCodec     airplay.AudioCodec // connect request's AudioFormat: forced screen-audio codec, 0 = automatic
 	audio          string             // AudioOn/AudioOff once decided; guarded by Daemon.mu
 	audioReason    string
+	audioCapture   *airplay.AudioCapture // external audio subscription (nil when none); guarded by Daemon.mu
 }
 
 // videoCaptureKey identifies captures which can safely share one encoded
@@ -1534,6 +1535,9 @@ func (d *Daemon) connectAndStream(ctx context.Context, entry *activeStream, targ
 			// Publish "on" before the goroutine starts, so a quick failure
 			// below cannot be overwritten by it.
 			d.setAudioStatus(entry, AudioOn, "")
+			d.mu.Lock()
+			entry.audioCapture = audioCapture
+			d.mu.Unlock()
 			audioDone = make(chan error, 1)
 			go func() {
 				aerr := session.StreamAudio(ctx, audioCapture, session.AudioStream())
@@ -2129,6 +2133,34 @@ func (d *Daemon) handleSetLead(req Request) Response {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.statusResponseLocked(true, "")
+}
+
+// ErrNoTestAudio means a sync test was refused because the session has no
+// working audio feed, so the click could not play.
+var ErrNoTestAudio = errors.New("audio is not available, so the click cannot play")
+
+// SetTestFeed replaces the media of the live session to target (a receiver
+// address) with f's test media, or restores the live media when f is nil. Only
+// that session's sink and audio subscription change; every other display keeps
+// the live stream. It fails if no session to target is streaming.
+func (d *Daemon) SetTestFeed(target string, f airplay.TestFeed) error {
+	d.mu.Lock()
+	entry, ok := d.streams[target]
+	if !ok || entry.state != StateStreaming || entry.sink == nil {
+		d.mu.Unlock()
+		return fmt.Errorf("not currently streaming to %s", target)
+	}
+	sink, audio := entry.sink, entry.audioCapture
+	audioOn := entry.audio == AudioOn
+	d.mu.Unlock()
+	if f != nil && (audio == nil || !audioOn) {
+		return fmt.Errorf("%w for %s", ErrNoTestAudio, target)
+	}
+	if audio != nil {
+		audio.SetTestFeed(f)
+	}
+	sink.SetTestFeed(f)
+	return nil
 }
 
 // setAudioStatus records a stream's audio status for Snapshot.

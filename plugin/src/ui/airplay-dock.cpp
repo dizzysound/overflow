@@ -6,6 +6,7 @@
 #include "add-display-dialog.hpp"
 #include "credential-dialog.hpp"
 #include "display-settings-dialog.hpp"
+#include "sync-test-dialog.hpp"
 #include "global-settings-dialog.hpp"
 
 #include <QAction>
@@ -398,6 +399,9 @@ QMenu *AirPlayDock::build_display_menu(const std::string &id)
 	auto *menu = new QMenu(this);
 	QAction *settings = menu->addAction(QStringLiteral("Display settings..."));
 	settings->setObjectName(QStringLiteral("displaySettings"));
+	QAction *test = menu->addAction(QStringLiteral("Test this TV..."));
+	test->setObjectName(QStringLiteral("syncTest"));
+	test->setToolTip(QStringLiteral("Show a test picture with a flash and a click on this TV only, to check picture, sound and lip-sync."));
 	QAction *restart = menu->addAction(QStringLiteral("Restart"));
 	restart->setObjectName(QStringLiteral("restart"));
 	restart->setToolTip(QStringLiteral("Start a new session: use when a TV woken from standby has sound but no picture."));
@@ -410,6 +414,7 @@ QMenu *AirPlayDock::build_display_menu(const std::string &id)
 	remove->setObjectName(QStringLiteral("removeDisplay"));
 
 	connect(settings, &QAction::triggered, this, [this, id] { open_display_settings(id); });
+	connect(test, &QAction::triggered, this, [this, id] { open_sync_test(id); });
 	connect(restart, &QAction::triggered, this, [this, id] { backend_->restart_display(id); });
 	connect(reconnect, &QAction::triggered, this, [this, id] { backend_->reconnect_display(id); });
 	connect(forget, &QAction::triggered, this, [this, id] {
@@ -459,6 +464,18 @@ void AirPlayDock::open_display_settings(const std::string &device_id)
 		if (dialog.clear_password())
 			backend_->forget_password(device_id);
 	}
+}
+
+void AirPlayDock::open_sync_test(const std::string &device_id)
+{
+	std::string name = device_id;
+	for (const airplay::DisplayRow &row : backend_->rows())
+		if (row.device_id == device_id)
+			name = row.display_name;
+	// Not modal: the operator watches the TV while the test runs. The dialog
+	// deletes itself on close, and stops the test then.
+	auto *dialog = new SyncTestDialog(*backend_, device_id, name, this);
+	dialog->show();
 }
 
 void AirPlayDock::open_global_settings()

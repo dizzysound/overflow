@@ -70,13 +70,65 @@ void DisplayListModel::apply(const Event &event)
 			devices_[d.device_id] = d;
 	} else if (const auto *display = std::get_if<DisplayEvent>(&event)) {
 		on_display_event(*display);
+	} else if (const auto *ready = std::get_if<ReadyEvent>(&event)) {
+		sync_test_capable_ = ready->has("sync_test");
+	} else if (const auto *test = std::get_if<TestEvent>(&event)) {
+		SyncTestStatus &st = sync_tests_[test->device_id];
+		st.pending = false;
+		if (test->state == "running") {
+			st = SyncTestStatus{};
+			st.running = true;
+			st.seconds = test->seconds;
+		} else if (test->state == "ended") {
+			st.running = false;
+			st.refused.clear();
+			st.ended = test->reason;
+		} else if (test->state == "refused") {
+			st.running = false;
+			st.ended.clear();
+			st.refused = test->reason.empty() ? "refused" : test->reason;
+		}
 	}
+}
+
+bool DisplayListModel::start_sync_test(const std::string &device_id)
+{
+	SyncTestStatus &st = sync_tests_[device_id];
+	if (st.running || st.pending)
+		return false;
+	st = SyncTestStatus{};
+	if (!sync_test_capable_) {
+		st.refused = "helper_too_old";
+		return false;
+	}
+	if (!is_live(device_id)) {
+		st.refused = "not_live";
+		return false;
+	}
+	st.pending = true;
+	send_(test_start_command(device_id, kSyncTestSeconds));
+	return true;
+}
+
+void DisplayListModel::stop_sync_test(const std::string &device_id)
+{
+	const auto it = sync_tests_.find(device_id);
+	if (it != sync_tests_.end() && (it->second.running || it->second.pending))
+		send_(test_stop_command(device_id));
+}
+
+SyncTestStatus DisplayListModel::sync_test_status(const std::string &device_id) const
+{
+	const auto it = sync_tests_.find(device_id);
+	return it == sync_tests_.end() ? SyncTestStatus{} : it->second;
 }
 
 void DisplayListModel::helper_restarted()
 {
 	devices_.clear();
 	states_.clear();
+	sync_tests_.clear();
+	sync_test_capable_ = false;
 	auto_answered_.clear();
 	prompted_.clear();
 }
@@ -84,6 +136,15 @@ void DisplayListModel::helper_restarted()
 void DisplayListModel::on_display_event(const DisplayEvent &e)
 {
 	states_[e.device_id] = e;
+	if (e.state != DisplayState::Live) {
+		// The helper ends the test when the session goes; do not wait for its event.
+		const auto t = sync_tests_.find(e.device_id);
+		if (t != sync_tests_.end() && (t->second.running || t->second.pending)) {
+			t->second.running = false;
+			t->second.pending = false;
+			t->second.ended = "display_offline";
+		}
+	}
 	if (e.state != DisplayState::Credential) {
 		prompted_.erase(e.device_id);
 		if (e.state == DisplayState::Live || e.state == DisplayState::Idle)

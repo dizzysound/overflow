@@ -64,6 +64,7 @@ private:
 	void on_item_changed(QTreeWidgetItem *item, int column);
 	void show_context_menu(const QPoint &pos);
 	void open_display_settings(const std::string &device_id);
+	void open_sync_test(const std::string &device_id);
 	void open_global_settings();
 	void add_display();
 

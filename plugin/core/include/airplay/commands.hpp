@@ -33,6 +33,12 @@ std::string reconnect_command(const std::string &device_id);
 std::string restart_command(const std::string &device_id);
 std::string forget_command(const std::string &device_id);
 std::string set_volume_command(const std::string &device_id, double volume_db);
+// Sync test (protocol revision 1.6): test_start sends one display a test
+// picture that flashes once a second with a click at the same instants, for
+// `seconds` (the helper clamps it to 5-120). Every other display keeps the live
+// stream. Send it only to a helper whose ready event lists "sync_test".
+std::string test_start_command(const std::string &device_id, int seconds);
+std::string test_stop_command(const std::string &device_id);
 std::string shutdown_command();
 
 } // namespace airplay

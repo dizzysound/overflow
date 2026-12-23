@@ -111,6 +111,20 @@ std::string set_volume_command(const std::string &device_id, double volume_db)
 	return dump(j);
 }
 
+std::string test_start_command(const std::string &device_id, int seconds)
+{
+	Json j;
+	j["cmd"] = "test_start";
+	j["device_id"] = device_id;
+	j["seconds"] = seconds;
+	return dump(j);
+}
+
+std::string test_stop_command(const std::string &device_id)
+{
+	return device_command("test_stop", device_id);
+}
+
 std::string shutdown_command()
 {
 	return R"({"cmd":"shutdown"})";

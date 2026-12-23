@@ -45,6 +45,8 @@ target_sources(
     src/ui/display-settings-dialog.hpp
     src/ui/global-settings-dialog.cpp
     src/ui/global-settings-dialog.hpp
+    src/ui/sync-test-dialog.cpp
+    src/ui/sync-test-dialog.hpp
     src/ui/credential-dialog.cpp
     src/ui/credential-dialog.hpp
     src/ui/add-display-dialog.cpp

@@ -44,8 +44,8 @@ func TestLoopbackSetLeadAndReadyCapability(t *testing.T) {
 
 	// The harness queues every event, so ready is first in line.
 	ready := h.waitEvent(t, func(ev map[string]any) bool { return ev["event"] == "ready" }, 10*time.Second)
-	if caps, _ := ready["capabilities"].([]any); !reflect.DeepEqual(caps, []any{"live_lead"}) {
-		t.Fatalf("ready capabilities = %v, want [live_lead]", ready["capabilities"])
+	if caps, _ := ready["capabilities"].([]any); !reflect.DeepEqual(caps, []any{"live_lead", "sync_test"}) {
+		t.Fatalf("ready capabilities = %v, want [live_lead sync_test]", ready["capabilities"])
 	}
 
 	// A large lead: CI's Windows runners drop audio at small ones.

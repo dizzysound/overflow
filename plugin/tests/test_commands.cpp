@@ -164,3 +164,9 @@ TEST_CASE("set_displays: lead_headroom_ms only when positive; set_lead command")
 	CHECK(a != b);
 	CHECK(airplay::set_lead_command("AA", 75) == R"({"cmd":"set_lead","device_id":"AA","lead_ms":75})");
 }
+
+TEST_CASE("test_start names one display and its length; test_stop names one display")
+{
+	CHECK(airplay::test_start_command("AA:BB", 30) == R"({"cmd":"test_start","device_id":"AA:BB","seconds":30})");
+	CHECK(airplay::test_stop_command("AA:BB") == R"({"cmd":"test_stop","device_id":"AA:BB"})");
+}

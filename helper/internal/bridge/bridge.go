@@ -128,6 +128,7 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 	go readLoop(ctx, cfg, in, video, audio, cmds, readErr)
 
 	m := NewManager()
+	tests := &syncTests{target: d, liveIP: m.LiveIP, events: events}
 	var lastDevices []Device
 	ticker := time.NewTicker(cfg.TickInterval)
 	defer ticker.Stop()
@@ -212,6 +213,10 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 						log.Printf("[bridge] set_lead %s: %s", ip, resp.Error)
 					}
 				}(ip, *cmd.LeadMs)
+			case "test_start":
+				tests.start(cmd, cfg.Now())
+			case "test_stop":
+				tests.end(cmd.DeviceID, "stopped")
 			case "credential":
 				ip := m.IP(cmd.DeviceID)
 				if ip == "" || cmd.Value == "" {
@@ -233,6 +238,7 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 				events.delivery(s)
 			}
 		case <-ticker.C:
+			tests.tick(cfg.Now())
 			snap := snapshotFrom(d.Snapshot(), cfg.ExtraDevices)
 			if !sameDevices(lastDevices, snap.Devices) {
 				lastDevices = snap.Devices

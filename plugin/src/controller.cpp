@@ -1130,6 +1130,44 @@ void Controller::reconnect_display(const std::string &device_id)
 	view_->reconnect(device_id);
 }
 
+bool Controller::start_sync_test(const std::string &device_id)
+{
+	const bool sent = view_->start_sync_test(device_id);
+	if (sent)
+		log(airplay::LogLevel::Info, view_->display_name_for(device_id) + ": sync test started");
+	return sent;
+}
+
+void Controller::stop_sync_test(const std::string &device_id)
+{
+	view_->stop_sync_test(device_id);
+}
+
+airplay::SyncTestStatus Controller::sync_test_status(const std::string &device_id) const
+{
+	return view_->sync_test_status(device_id);
+}
+
+std::string Controller::sync_test_delay_text(const std::string &device_id) const
+{
+	airplay::DisplaySettings d;
+	int effective = 0;
+	if (const airplay::DisplaySettings *saved = settings_.find_display(device_id)) {
+		d = *saved;
+		const auto it = live_effective_.find(saved->device_id);
+		if (it != live_effective_.end())
+			effective = it->second;
+	}
+	if (effective <= 0 && view_->is_live(device_id)) {
+		// No measurement yet: the session still runs with the delay sent when it started.
+		const auto applied = applied_leads_.find(device_id);
+		if (applied != applied_leads_.end())
+			effective = applied->second;
+	}
+	return airplay::sync_test_delay_text(d, settings_.global.target_latency_ms, effective,
+					     view_->is_live(device_id));
+}
+
 void Controller::forget_display(const std::string &device_id)
 {
 	// Clears the pairing and saved password only (Important-1 ruling): a

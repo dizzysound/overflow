@@ -401,3 +401,105 @@ TEST_CASE("R6: remember=false with an available protector still caches in memory
 	REQUIRE(f.sent.size() == 2);
 	CHECK(f.sent[1] == R"({"cmd":"credential","device_id":"A","value":"hunter2"})");
 }
+
+namespace {
+void ready_with_sync_test(Fixture &f)
+{
+	f.display(R"({"event":"ready","version":1,"capabilities":["live_lead","sync_test"]})");
+}
+void go_live(Fixture &f, const std::string &id)
+{
+	f.settings.ensure_display(id, "TV " + id);
+	f.display(R"({"event":"display","device_id":")" + id + R"(","state":"live"})");
+}
+} // namespace
+
+TEST_CASE("sync test: nothing is sent until the operator starts it, and then only to that display")
+{
+	Fixture f;
+	ready_with_sync_test(f);
+	go_live(f, "A");
+	go_live(f, "B");
+	CHECK(f.sent.empty());
+	CHECK_FALSE(f.vm.sync_test_status("A").running);
+
+	CHECK(f.vm.start_sync_test("A"));
+	REQUIRE(f.sent.size() == 1);
+	CHECK(f.sent[0] == R"({"cmd":"test_start","device_id":"A","seconds":30})");
+
+	f.display(R"({"event":"test","device_id":"A","state":"running","seconds":30})");
+	CHECK(f.vm.sync_test_status("A").running);
+	CHECK(f.vm.sync_test_status("A").seconds == 30);
+	CHECK_FALSE(f.vm.sync_test_status("B").running);
+}
+
+TEST_CASE("sync test: refused for a display that is not live, with no command sent")
+{
+	Fixture f;
+	ready_with_sync_test(f);
+	f.settings.ensure_display("A", "TV A");
+	f.display(R"({"event":"display","device_id":"A","state":"connecting"})");
+	CHECK_FALSE(f.vm.start_sync_test("A"));
+	CHECK(f.sent.empty());
+	CHECK(f.vm.sync_test_status("A").refused == "not_live");
+	CHECK(sync_test_result_text(f.vm.sync_test_status("A")).find("not live") != std::string::npos);
+}
+
+TEST_CASE("sync test: refused when the helper does not list sync_test")
+{
+	Fixture f;
+	f.display(R"({"event":"ready","version":1,"capabilities":["live_lead"]})");
+	go_live(f, "A");
+	CHECK_FALSE(f.vm.start_sync_test("A"));
+	CHECK(f.sent.empty());
+	CHECK(f.vm.sync_test_status("A").refused == "helper_too_old");
+}
+
+TEST_CASE("sync test: ends by itself on the helper's event, and on a display that leaves live")
+{
+	Fixture f;
+	ready_with_sync_test(f);
+	go_live(f, "A");
+	go_live(f, "B");
+	f.vm.start_sync_test("A");
+	f.display(R"({"event":"test","device_id":"A","state":"running","seconds":30})");
+	f.display(R"({"event":"test","device_id":"A","state":"ended","reason":"done"})");
+	CHECK_FALSE(f.vm.sync_test_status("A").running);
+	CHECK(f.vm.sync_test_status("A").ended == "done");
+
+	f.vm.start_sync_test("B");
+	f.display(R"({"event":"test","device_id":"B","state":"running","seconds":30})");
+	f.display(R"({"event":"display","device_id":"B","state":"retrying"})");
+	CHECK_FALSE(f.vm.sync_test_status("B").running);
+	CHECK(f.vm.sync_test_status("B").ended == "display_offline");
+}
+
+TEST_CASE("sync test: stop is sent only while a test runs, and a restarted helper clears the state")
+{
+	Fixture f;
+	ready_with_sync_test(f);
+	go_live(f, "A");
+	f.vm.stop_sync_test("A");
+	CHECK(f.sent.empty());
+	f.vm.start_sync_test("A");
+	f.display(R"({"event":"test","device_id":"A","state":"running","seconds":30})");
+	f.sent.clear();
+	f.vm.stop_sync_test("A");
+	REQUIRE(f.sent.size() == 1);
+	CHECK(f.sent[0] == R"({"cmd":"test_stop","device_id":"A"})");
+	f.vm.helper_restarted();
+	CHECK_FALSE(f.vm.sync_test_status("A").running);
+}
+
+TEST_CASE("sync test: stop is sent while the start reply is still pending")
+{
+	Fixture f;
+	ready_with_sync_test(f);
+	go_live(f, "A");
+	CHECK(f.vm.start_sync_test("A"));
+	CHECK_FALSE(f.vm.start_sync_test("A"));
+	f.sent.clear();
+	f.vm.stop_sync_test("A");
+	REQUIRE(f.sent.size() == 1);
+	CHECK(f.sent[0] == R"({"cmd":"test_stop","device_id":"A"})");
+}

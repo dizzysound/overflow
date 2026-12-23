@@ -73,11 +73,21 @@ struct DeliveryEvent {
 	int lead_ceiling_ms = 0; // revision 1.4: the most the lead may slide up to
 };
 
+// Revision 1.6: the state of a display's sync test. state is "running"
+// (seconds is its length), "ended" or "refused"; reason says why for the last two
+// ("done", "stopped", "replaced", "display_offline", "not_live").
+struct TestEvent {
+	std::string device_id;
+	std::string state;
+	std::string reason;
+	int seconds = 0;
+};
+
 struct UnknownEvent {
 	std::string raw;
 };
 
-using Event = std::variant<ReadyEvent, DevicesEvent, DisplayEvent, FatalEvent, KeyframeEvent, DeliveryEvent, UnknownEvent>;
+using Event = std::variant<ReadyEvent, DevicesEvent, DisplayEvent, FatalEvent, KeyframeEvent, DeliveryEvent, TestEvent, UnknownEvent>;
 
 // Parses one stdout line. Never throws. Both "display" events and their older
 // alias, "room", become DisplayEvent.

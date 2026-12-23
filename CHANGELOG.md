@@ -7,6 +7,12 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Test this TV.** Right-click a display in the dock and choose "Test this TV..." to send that one
+  display a color-bar picture that flashes white once a second, with a click at each flash, so a
+  volunteer can check picture, sound and lip-sync before a service. The other displays keep the live
+  stream. The dialog shows the TV delay Overflow is using for that display and where to change it.
+  The test is off until you press Start test, and ends by itself after 30 seconds, when you press
+  Stop test, or when you close the dialog. Not yet checked on a live receiver.
 - OBS hotkeys and obs-websocket vendor requests (vendor `overflow`) for blank all, restore, start
   all, stop all, per-display on and off, per-location on and off, and a read-only status. See
   "Remote control" in the README.

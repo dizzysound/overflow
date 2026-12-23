@@ -266,6 +266,7 @@ type Command struct {
 	Value    string          `json:"value,omitempty"`
 	VolumeDB *float64        `json:"volume_db,omitempty"` // set_volume
 	LeadMs   *int            `json:"lead_ms,omitempty"`   // set_lead (revision 1.4)
+	Seconds  *int            `json:"seconds,omitempty"`   // test_start (revision 1.6)
 }
 
 // resolveDisplays picks the room selection a set_displays/set_rooms command
