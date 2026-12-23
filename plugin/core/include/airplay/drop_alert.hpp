@@ -24,6 +24,7 @@ struct DroppedDisplay {
 	std::string device_id;
 	std::string display_name;
 	std::string reason; // why it is not live, in plain words
+	std::string detail; // the full status, for the log
 };
 
 class DropTracker {
@@ -46,6 +47,9 @@ public:
 	const std::vector<DroppedDisplay> &reconnecting() const { return reconnecting_; }
 	int live() const { return live_; }
 	int total() const { return total_; }
+
+	// The banner holds only planned-reconnect notices: nothing has dropped.
+	bool banner_is_notice() const { return dropped_.empty() && !reconnecting_.empty(); }
 
 	// "2 of 3 displays live". Empty when no display is selected or the output is stopped.
 	std::string count_text() const;
