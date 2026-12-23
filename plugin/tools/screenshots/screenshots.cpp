@@ -99,6 +99,7 @@ public:
 	std::string diagnostics_report() const override { return {}; }
 	std::string count_text() const override { return "4 of 4 displays live"; }
 	std::string drop_banner() const override { return {}; }
+	bool drop_banner_is_notice() const override { return false; }
 	bool start_sync_test(const std::string &) override { return false; }
 	void stop_sync_test(const std::string &) override {}
 	airplay::SyncTestStatus sync_test_status(const std::string &) const override { return {}; }
