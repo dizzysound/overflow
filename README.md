@@ -100,6 +100,12 @@ type `display_off` with `{"display": "Lobby"}`.
 Some receivers accept only AAC-ELD audio; Overflow includes an AAC-ELD encoder for them.
 [Report how your receiver behaves](../../issues/new?template=receiver_report.yml).
 
+## How it compares
+
+Overflow is one of several ways to show the main room elsewhere. See
+[docs/comparison.md](docs/comparison.md) for a sourced comparison of delay, cost, cabling, audio sync
+and setup effort against YouTube on the TVs, HDMI, NDI, HDMI over IP, Resi and coax modulators.
+
 ## Requirements
 
 - OBS Studio 32.x on one of:
