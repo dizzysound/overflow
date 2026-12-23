@@ -1104,12 +1104,14 @@ void Controller::user_start()
 	autostart_.user_start();
 	ensure_helper(); // an explicit Start retries a missing or failed helper now
 	apply_run_state();
+	emit output_requested();
 }
 
 void Controller::user_stop()
 {
 	autostart_.user_stop();
 	apply_run_state();
+	emit output_requested();
 }
 
 void Controller::restart_display(const std::string &device_id)

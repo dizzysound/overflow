@@ -462,7 +462,7 @@ TEST_CASE("display settings dialog: the Wi-Fi tolerance checkbox round-trips")
 	auto *wifi = dialog.findChild<QCheckBox *>(QStringLiteral("wifiTolerant"));
 	REQUIRE(wifi);
 	CHECK_FALSE(wifi->isChecked());
-	CHECK(wifi->text() == QStringLiteral("Wi-Fi display: tolerate brief network stalls"));
+	CHECK(wifi->text() == QStringLiteral("This TV is on Wi-Fi (ride out short dropouts)"));
 	CHECK_FALSE(wifi->toolTip().isEmpty());
 	wifi->setChecked(true);
 	CHECK(dialog.result_settings().wifi_tolerant);
@@ -471,6 +471,29 @@ TEST_CASE("display settings dialog: the Wi-Fi tolerance checkbox round-trips")
 	DisplaySettingsDialog reopened(d, {});
 	CHECK(reopened.findChild<QCheckBox *>(QStringLiteral("wifiTolerant"))->isChecked());
 	CHECK(reopened.result_settings() == d);
+}
+
+TEST_CASE("display dialog: Advanced group is collapsed by default and opens for saved expert values")
+{
+	airplay::DisplaySettings d;
+	d.device_id = "AA";
+	d.display_name = "Studio";
+	DisplaySettingsDialog plain(d, {});
+	auto *group = plain.findChild<QWidget *>(QStringLiteral("advancedGroup"));
+	auto *toggle = plain.findChild<QToolButton *>(QStringLiteral("advancedToggle"));
+	REQUIRE(group != nullptr);
+	REQUIRE(toggle != nullptr);
+	CHECK(group->isHidden());
+	CHECK(plain.result_settings() == d); // hidden settings still round-trip
+	toggle->setChecked(true);
+	CHECK_FALSE(group->isHidden());
+
+	d.wifi_tolerant = true;
+	d.latency_ms = 120;
+	d.audio_format = "alac";
+	DisplaySettingsDialog expert(d, {});
+	CHECK_FALSE(expert.findChild<QWidget *>(QStringLiteral("advancedGroup"))->isHidden());
+	CHECK(expert.result_settings() == d);
 }
 
 TEST_CASE("display dialog: TV delay spinbox round-trips; 0 reads Auto")
@@ -483,7 +506,7 @@ TEST_CASE("display dialog: TV delay spinbox round-trips; 0 reads Auto")
 	auto *delay = dialog.findChild<QSpinBox *>(QStringLiteral("tvDelay"));
 	REQUIRE(delay != nullptr);
 	CHECK(delay->value() == delay->minimum()); // the special value: Auto
-	CHECK(delay->specialValueText().startsWith(QStringLiteral("Auto")));
+	CHECK(delay->specialValueText().startsWith(QStringLiteral("Automatic")));
 	delay->setValue(delay->minimum() + 5);
 	CHECK(dialog.result_settings().latency_ms == 40); // the smallest fixed delay
 	delay->setValue(delay->minimum());
