@@ -503,3 +503,18 @@ TEST_CASE("sync test: stop is sent while the start reply is still pending")
 	REQUIRE(f.sent.size() == 1);
 	CHECK(f.sent[0] == R"({"cmd":"test_stop","device_id":"A"})");
 }
+
+TEST_CASE("the receiver's port is the advertised one, or the configured one with a manual address")
+{
+	Fixture f;
+	f.display(R"({"event":"devices","devices":[{"device_id":"A","name":"Lobby","ip":"192.0.2.4","port":7100}]})");
+	CHECK(receiver_port(f.vm.rows(), "192.0.2.4") == 7100);
+	CHECK(receiver_port(f.vm.rows(), "192.0.2.5") == 0);
+	DisplaySettings manual;
+	manual.device_id = "B";
+	manual.manual_ip = "192.0.2.5";
+	f.settings.displays.push_back(manual);
+	CHECK(receiver_port(f.vm.rows(), "192.0.2.5") == 7000);
+	f.settings.displays.back().manual_port = 7200;
+	CHECK(receiver_port(f.vm.rows(), "192.0.2.5") == 7200);
+}

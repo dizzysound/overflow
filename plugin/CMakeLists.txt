@@ -52,6 +52,10 @@ target_sources(
     src/ui/credential-dialog.hpp
     src/ui/add-display-dialog.cpp
     src/ui/add-display-dialog.hpp
+    src/ui/cant-see-tv-dialog.cpp
+    src/ui/cant-see-tv-dialog.hpp
+    src/ui/network-probe.cpp
+    src/ui/network-probe.hpp
 )
 
 set_target_properties_plugin(${CMAKE_PROJECT_NAME} PROPERTIES OUTPUT_NAME ${_name})

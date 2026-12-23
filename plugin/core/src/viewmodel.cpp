@@ -311,14 +311,17 @@ DisplayRow DisplayListModel::make_row(const std::string &device_id, const Displa
 	if (row.discovered) {
 		row.model = dev->second.model;
 		row.ip = dev->second.ip;
+		row.port = dev->second.port;
 	}
 	if (display) {
 		row.saved = true;
 		row.location = display->location;
 		row.enabled = display->enabled;
 		row.manual = !display->manual_ip.empty();
-		if (row.manual)
+		if (row.manual) {
 			row.ip = display->manual_ip;
+			row.port = display->manual_port > 0 ? display->manual_port : 7000;
+		}
 	}
 
 	const auto st = states_.find(device_id);
@@ -410,6 +413,14 @@ std::vector<std::string> DisplayListModel::locations() const
 			out.push_back(d.location);
 	std::sort(out.begin(), out.end(), [](const std::string &a, const std::string &b) { return lower(a) < lower(b); });
 	return out;
+}
+
+int receiver_port(const std::vector<DisplayRow> &rows, const std::string &ip)
+{
+	for (const DisplayRow &row : rows)
+		if (row.ip == ip && row.port > 0)
+			return row.port;
+	return 0;
 }
 
 } // namespace airplay

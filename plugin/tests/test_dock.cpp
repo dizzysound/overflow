@@ -3,10 +3,12 @@
 
 #include "add-display-dialog.hpp"
 #include "airplay-dock.hpp"
+#include "cant-see-tv-dialog.hpp"
 #include "credential-dialog.hpp"
 #include "display-settings-dialog.hpp"
 #include "sync-test-dialog.hpp"
 #include "global-settings-dialog.hpp"
+#include "network-probe.hpp"
 
 #include <doctest/doctest.h>
 
@@ -17,6 +19,7 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDockWidget>
+#include <QElapsedTimer>
 #include <QDoubleSpinBox>
 #include <QHeaderView>
 #include <QLabel>
@@ -30,6 +33,8 @@
 #include <QStyleOptionViewItem>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QTcpServer>
+#include <QThread>
 #include <QTimer>
 #include <QToolButton>
 #include <QTreeWidget>
@@ -997,4 +1002,54 @@ TEST_CASE("the display context menu offers Test this TV, and the dialog starts a
 	delete dialog;
 	REQUIRE(backend.calls.size() == 1);
 	CHECK(backend.calls[0] == "test_stop L");
+}
+
+TEST_CASE("the dock offers Can't see my TV?")
+{
+	FakeBackend b;
+	AirPlayDock dock(&b);
+	REQUIRE(dock.cant_see_button());
+	CHECK(dock.cant_see_button()->text() == QStringLiteral("Can't see my TV?"));
+}
+
+TEST_CASE("Can't see my TV?: the probe connects to the receiver's own port")
+{
+	QTcpServer server;
+	REQUIRE(server.listen(QHostAddress::LocalHost, 0));
+	const auto facts = probe_network("127.0.0.1", 0, {}, server.serverPort());
+	CHECK(facts.tv_answers == airplay::Tri::Yes);
+	CHECK(facts.tv_port == server.serverPort());
+}
+
+TEST_CASE("Can't see my TV?: a bad address is refused before any check runs")
+{
+	CantSeeTvDialog dialog(0, nullptr);
+	dialog.findChild<QLineEdit *>(QStringLiteral("tvAddress"))->setText(QStringLiteral("192.168.1"));
+	dialog.check_button()->click();
+	CHECK(dialog.results()->text().contains(QStringLiteral("not a valid address")));
+	CHECK(dialog.check_button()->isEnabled());
+}
+
+TEST_CASE("Can't see my TV?: Add by IP closes the dialog and calls back")
+{
+	bool called = false;
+	CantSeeTvDialog dialog(0, [&] { called = true; });
+	dialog.findChild<QPushButton *>(QStringLiteral("addByIp"))->click();
+	CHECK(called);
+	CHECK(dialog.result() == QDialog::Accepted);
+}
+
+TEST_CASE("Can't see my TV?: a check ends with results and the button back on")
+{
+	CantSeeTvDialog dialog(0, nullptr);
+	dialog.check_button()->click();
+	CHECK_FALSE(dialog.check_button()->isEnabled());
+	QElapsedTimer clock;
+	clock.start();
+	while (!dialog.check_button()->isEnabled() && clock.elapsed() < 60000) {
+		QCoreApplication::processEvents(QEventLoop::AllEvents, 100);
+		QThread::msleep(20);
+	}
+	REQUIRE(dialog.check_button()->isEnabled());
+	CHECK(dialog.results()->text().contains(QStringLiteral("<b>")));
 }

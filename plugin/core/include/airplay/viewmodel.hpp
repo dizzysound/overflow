@@ -28,6 +28,7 @@ struct DisplayRow {
 	std::string location; // empty: not in a group
 	std::string model;
 	std::string ip;
+	int port = 0; // AirPlay port: advertised, or configured with a manual address; 0 = not known
 	bool enabled = false;
 	bool discovered = false;
 	bool saved = false; // has an entry in the settings (not only seen on the network)
@@ -55,6 +56,9 @@ struct CredentialPrompt {
 	std::string kind; // "pin" or "password"
 	bool retry = false; // the previous answer was rejected
 };
+
+// The AirPlay port of the listed receiver at `ip`; 0 when none is known there.
+int receiver_port(const std::vector<DisplayRow> &rows, const std::string &ip);
 
 // Controller ruling R6: when the platform's SecretProtector is unavailable (or
 // a protect() call fails), the password is kept only in an in-memory map for

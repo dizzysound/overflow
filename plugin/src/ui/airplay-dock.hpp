@@ -45,6 +45,7 @@ public:
 
 	QTreeWidget *tree() const { return tree_; }
 	QPushButton *start_stop_button() const { return start_stop_; }
+	QPushButton *cant_see_button() const { return cant_see_; }
 	QPushButton *display_settings_button() const { return display_settings_; }
 	QLabel *status_label() const { return status_; }
 	QLabel *banner_label() const { return banner_; }
@@ -67,12 +68,14 @@ private:
 	void open_sync_test(const std::string &device_id);
 	void open_global_settings();
 	void add_display();
+	void open_cant_see_tv();
 
 	DockBackend *backend_;
 	QLabel *status_ = nullptr;
 	QLabel *banner_ = nullptr; // a display dropped or is reconnecting; hidden when all is well
 	QLabel *count_ = nullptr;  // "2 of 3 displays live"
 	QPushButton *start_stop_ = nullptr;
+	QPushButton *cant_see_ = nullptr;
 	QPushButton *display_settings_ = nullptr; // enabled while a display row is selected
 	QTreeWidget *tree_ = nullptr;
 	QLabel *hint_ = nullptr;
