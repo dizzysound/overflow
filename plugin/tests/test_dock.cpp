@@ -27,6 +27,9 @@
 #include <QMainWindow>
 #include <QMenu>
 #include <QMessageBox>
+#include <QMouseEvent>
+#include <QStyle>
+#include <QStyleOptionViewItem>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QThread>
@@ -60,6 +63,8 @@ public:
 	std::string status_text() const override { return running_ ? "Live (obs_x264)" : "Stopped"; }
 	std::string count_text() const override { return count_; }
 	std::string drop_banner() const override { return banner_; }
+	bool drop_banner_is_notice() const override { return notice_; }
+	bool notice_ = false;
 	std::string count_, banner_;
 	std::vector<std::string> available_encoders() const override { return {"obs_x264", "obs_nvenc_h264_tex"}; }
 	std::vector<std::string> scene_names() const override { return {"Stage", "Lobby Wide"}; }
@@ -151,7 +156,100 @@ FakeBackend two_groups()
 	return b;
 }
 
+// Where the style puts an item's check box, in viewport coordinates.
+QRect check_rect(const QAbstractItemView &view, const QModelIndex &index)
+{
+	QStyleOptionViewItem option;
+	option.initFrom(&view);
+	option.rect = view.visualRect(index);
+	option.features = QStyleOptionViewItem::HasCheckIndicator | QStyleOptionViewItem::HasDisplay;
+	option.text = index.data().toString();
+	return view.style()->subElementRect(QStyle::SE_ItemViewItemCheckIndicator, &option, &view);
+}
+
+// The pixels inside an item's check box.
+QImage check_pixels(const QAbstractItemView &view, const QModelIndex &index)
+{
+	const QImage shot = view.viewport()->grab().toImage();
+	const qreal ratio = shot.devicePixelRatio();
+	const QRect r = check_rect(view, index);
+	return shot.copy(QRect(r.topLeft() * ratio, r.size() * ratio));
+}
+
+// Something is painted there, not only the row's background.
+bool has_mark(const QImage &box)
+{
+	const QRgb background = box.pixel(0, 0);
+	int different = 0;
+	for (int y = 0; y < box.height(); ++y)
+		for (int x = 0; x < box.width(); ++x)
+			different += qAbs(qGray(box.pixel(x, y)) - qGray(background)) > 24;
+	return different > box.width();
+}
+
+void click_check_box(const QAbstractItemView &view, const QModelIndex &index)
+{
+	QWidget *target = view.viewport();
+	const QPointF at = check_rect(view, index).center();
+	for (const auto type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
+		const Qt::MouseButtons held = type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton;
+		QMouseEvent event(type, at, target->mapToGlobal(at), Qt::LeftButton, held, Qt::NoModifier);
+		QApplication::sendEvent(target, &event);
+	}
+}
+
 } // namespace
+
+TEST_CASE("dock: every row shows its check box, and clicking the check box toggles it")
+{
+	FakeBackend b = two_groups();
+	AirPlayDock dock(&b);
+	dock.resize(640, 380);
+	dock.show();
+	QTreeWidget *tree = dock.tree();
+	tree->expandAll();
+	QApplication::processEvents();
+
+	const QModelIndex meeting = tree->model()->index(0, 0); // partly checked
+	const QModelIndex left = tree->model()->index(0, 0, meeting); // checked
+	const QModelIndex right = tree->model()->index(1, 0, meeting); // unchecked
+	const QImage partly = check_pixels(*tree, meeting);
+	const QImage checked = check_pixels(*tree, left);
+	const QImage unchecked = check_pixels(*tree, right);
+	CHECK(has_mark(partly));
+	CHECK(has_mark(checked));
+	CHECK(has_mark(unchecked));
+	CHECK(partly != checked);
+	CHECK(partly != unchecked);
+	CHECK(checked != unchecked);
+
+	click_check_box(*tree, right);
+	REQUIRE(b.calls.size() == 1);
+	CHECK(b.calls.back() == "enable R on");
+}
+
+TEST_CASE("skip scenes list: every scene shows its check box, and clicking the check box toggles it")
+{
+	airplay::DisplaySettings d;
+	d.device_id = "L";
+	d.skip_scenes = {"Lobby Wide"};
+	DisplaySettingsDialog dialog(d, {}, {"Stage", "Lobby Wide", "Slides"});
+	dialog.show();
+	QApplication::processEvents();
+	auto *list = dialog.findChild<QListWidget *>(QStringLiteral("skipScenes"));
+	REQUIRE(list);
+	// Not the first row: the misplaced macOS box lands on that one.
+	const QModelIndex checked = list->model()->index(1, 0);
+	const QModelIndex unchecked = list->model()->index(2, 0);
+	const QImage on = check_pixels(*list, checked);
+	const QImage off = check_pixels(*list, unchecked);
+	CHECK(has_mark(on));
+	CHECK(has_mark(off));
+	CHECK(on != off);
+
+	click_check_box(*list, unchecked);
+	CHECK(list->item(2)->checkState() == Qt::Checked);
+}
 
 TEST_CASE("dock sizing: sensible minimum/hint, and columns are user-resizable with Audio taking the remainder")
 {
@@ -265,6 +363,10 @@ TEST_CASE("the drop banner and the live count show only when the backend has som
 	CHECK_FALSE(dock.count_label()->isHidden());
 	CHECK(dock.count_label()->text() == QStringLiteral("1 of 2 displays live"));
 
+	CHECK(dock.banner_label()->styleSheet().contains(QStringLiteral("#b3261e")));
+	b.notice_ = true;
+	dock.refresh();
+	CHECK(dock.banner_label()->styleSheet().contains(QStringLiteral("#8a5a00")));
 	b.banner_.clear();
 	dock.refresh();
 	CHECK(dock.banner_label()->isHidden());

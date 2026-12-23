@@ -62,6 +62,7 @@ if(AIRPLAY_UI_TESTS)
     ui_test_main.cpp
     test_dock.cpp
     ../src/ui/airplay-dock.cpp
+    ../src/ui/check-delegate.cpp
     ../src/ui/display-settings-dialog.cpp
     ../src/ui/global-settings-dialog.cpp
     ../src/ui/credential-dialog.cpp
@@ -75,6 +76,13 @@ if(AIRPLAY_UI_TESTS)
   target_link_libraries(ui-tests PRIVATE airplay-core Qt6::Widgets Qt6::Network)
   add_test(NAME ui-tests COMMAND ui-tests)
   set_tests_properties(ui-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
+  # The offscreen platform does not use the macOS style, so check boxes are
+  # also tested on the real one. CI runs this against the Qt that OBS ships as
+  # well: the misplaced box depends on the Qt version.
+  if(APPLE)
+    add_test(NAME ui-tests-cocoa COMMAND ui-tests "--test-case=*check box*")
+    set_tests_properties(ui-tests-cocoa PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=cocoa" TIMEOUT 120)
+  endif()
 endif()
 
 # Renders the dock and dialogs with sample rooms to PNG for the README (needs Qt 6):
@@ -86,6 +94,7 @@ if(AIRPLAY_SCREENSHOTS)
     screenshots
     ../tools/screenshots/screenshots.cpp
     ../src/ui/airplay-dock.cpp
+    ../src/ui/check-delegate.cpp
     ../src/ui/display-settings-dialog.cpp
     ../src/ui/global-settings-dialog.cpp
     ../src/ui/credential-dialog.cpp
