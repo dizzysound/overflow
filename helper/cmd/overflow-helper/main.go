@@ -14,6 +14,7 @@ import (
 
 	"doubletake/internal/airplay"
 	"doubletake/internal/bridge"
+	"doubletake/internal/releases"
 )
 
 func main() {
@@ -33,7 +34,18 @@ func main() {
 	eldEncoder := flag.String("eld-encoder", "", "path to the eld-encoder program for AAC-ELD audio (default: eld-encoder next to this executable; when absent, AAC-ELD-only receivers get video without audio)")
 	noELDEncoder := flag.Bool("no-eld-encoder", false, "disable AAC-ELD audio encoding")
 	discovery := flag.String("discovery", "auto", "receiver discovery: auto (the Windows DNS-SD service when available, else the built-in mDNS listener) or zeroconf (built-in listener only)")
+	listReleases := flag.Bool("list-releases", false, "print GitHub's public list of Overflow releases (JSON) and exit; the plugin's update check")
 	flag.Parse()
+
+	if *listReleases {
+		body, err := releases.Fetch(context.Background(), releases.URL)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Stdout.Write(body)
+		return
+	}
 
 	log.SetOutput(os.Stderr)
 	log.SetFlags(log.Ltime | log.Lmicroseconds)

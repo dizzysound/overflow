@@ -183,6 +183,7 @@ ignores the two commands (logging them as unknown), and a 1.5 plugin ignores the
 | `-port-range lo-hi` | Local UDP ports for timing and audio, at least 3 ports. Use a fixed range so the installer's firewall rule can be narrow. Empty means OS-chosen ephemeral ports. |
 | `-fps N` | The OBS output frame rate (1-120, default 30). The plugin sets it from the OBS video settings. The helper uses it to size each room's video queue; a room that falls behind drops frames and resumes at the next keyframe. |
 | `-debug` | Verbose protocol logging to stderr. |
+| `-list-releases` | Print GitHub's public list of Overflow releases (JSON) and exit, without the protocol. Exit 1 with one line on stderr when that fails. The plugin's update check. |
 | `-timing auto\|ntp` | Timing protocol for mirroring (default `auto`, which negotiates PTP or NTP per receiver). `ntp` forces NTP timing for every room; it is a fallback for receivers where PTP mirroring fails (for example, the Apple TV HD). Any other value is rejected at startup. |
 | `-target-latency-ms N` | Joint audio/video playout latency override, 0 to 2000 ms (default 0, the automatic AirPlay policy). The plugin passes it only when its target-latency setting is above 0. |
 | `-audio-key auto\|raw` | Legacy AES audio key handling (default `auto`, hashed with the pair-verify secret). `raw` sends the unhashed FairPlay key, for old AirPlay 1 receivers that play a hashed key as noise. |

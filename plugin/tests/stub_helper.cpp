@@ -7,6 +7,8 @@
 //   --stderr-flood KB     write KB KiB to stderr before printing ready
 //   --exit-after-hello N  exit with status N right after reading hello
 //   --hang-after-hello    stop reading stdin after hello and never exit
+//   -list-releases        print a release list and exit, or fail like the real
+//                         helper when STUB_RELEASES_ERROR is set
 #include <nlohmann/json.hpp>
 
 #include <chrono>
@@ -56,6 +58,14 @@ uint64_t le64(const uint8_t *p)
 
 int main(int argc, char **argv)
 {
+	if (argc == 2 && std::strcmp(argv[1], "-list-releases") == 0) {
+		if (const char *error = std::getenv("STUB_RELEASES_ERROR")) {
+			std::fprintf(stderr, "%s\n", error);
+			return 1;
+		}
+		std::fputs(R"([{"tag_name":"v0.4.0","draft":false,"prerelease":false}])", stdout);
+		return 0;
+	}
 #ifdef _WIN32
 	_setmode(_fileno(stdin), _O_BINARY);
 	_setmode(_fileno(stdout), _O_BINARY);

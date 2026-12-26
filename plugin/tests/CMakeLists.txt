@@ -76,6 +76,8 @@ if(AIRPLAY_UI_TESTS)
   target_include_directories(ui-tests PRIVATE ../src/ui)
   target_include_directories(ui-tests SYSTEM PRIVATE third_party)
   target_link_libraries(ui-tests PRIVATE airplay-core Qt6::Widgets Qt6::Network)
+  add_dependencies(ui-tests stub-helper)
+  target_compile_definitions(ui-tests PRIVATE STUB_HELPER_PATH="$<TARGET_FILE:stub-helper>")
   add_test(NAME ui-tests COMMAND ui-tests)
   set_tests_properties(ui-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
   # The offscreen platform does not use the macOS style, so check boxes are
