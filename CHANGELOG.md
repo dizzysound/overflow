@@ -5,6 +5,15 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+Upgrade note: on Windows and macOS, 0.4.0 and 0.4.1 cannot see new versions (see Fixed), so install
+this version by hand.
+
+### Fixed
+
+- The update check failed on Windows and macOS with "Could not reach GitHub". OBS does not ship the
+  part of Qt that opens HTTPS addresses, so Overflow's own helper program now reads the release list.
+  When a check fails, Settings now shows the reason.
+
 ## [0.4.1] - 2026-12-26
 
 A maintenance release with no new features. Overflow's own code is the same as in 0.4.0.

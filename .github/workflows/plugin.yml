@@ -195,6 +195,19 @@ jobs:
             exit 1
           }
           Get-ChildItem -Recurse -File $Root | ForEach-Object { $_.FullName }
+      # The real request, from the packaged helper. An HTTP refusal (runners
+      # share GitHub's rate limit) still proves that HTTPS works.
+      - name: Check that the helper can read the release list
+        run: |
+          $ErrorActionPreference = "Continue"
+          $PSNativeCommandUseErrorActionPreference = $false
+          $Out = (& release/RelWithDebInfo/obs-overflow/bin/64bit/overflow-helper.exe -list-releases 2>&1 | Out-String).Trim()
+          $Code = $LASTEXITCODE
+          Write-Host "exit $Code, $($Out.Length) characters"
+          if ($Code -eq 0 -and $Out.StartsWith("[") -and $Out.Contains('"tag_name"')) { exit 0 }
+          Write-Host $Out
+          if ($Out.StartsWith("GitHub answered 403") -or $Out.StartsWith("GitHub answered 429")) { exit 0 }
+          exit 1
       - name: Package
         run: |
           $Version = (Get-Content buildspec.json -Raw | ConvertFrom-Json).version

@@ -75,6 +75,8 @@ public:
 	bool can_remember_passwords() const override { return true; }
 	std::string diagnostics_report() const override { return "diagnostics report\n"; }
 	std::string plugin_version() const override { return "0.3.0"; }
+	std::string helper_path() const override { return helper_; }
+	std::string helper_;
 	void set_display_enabled(const std::string &id, bool enabled) override
 	{
 		calls.push_back("enable " + id + (enabled ? " on" : " off"));
@@ -1109,6 +1111,36 @@ TEST_CASE("update banner: no banner when up to date, offline, or the reply is ju
 	banner->set_fetcher(answer(true, "<html>rate limited</html>"));
 	banner->check_now([&](QString) {});
 	CHECK(banner->isHidden());
+}
+
+TEST_CASE("update banner: the helper fetches the release list, and its error is shown")
+{
+	FakeBackend backend;
+	AirPlayDock dock(&backend);
+	UpdateBanner *banner = dock.update_banner();
+	const auto check = [banner] {
+		QString result;
+		banner->check_now([&](QString text) { result = text; });
+		QElapsedTimer clock;
+		clock.start();
+		while (result.isEmpty() && clock.elapsed() < 10000)
+			QApplication::processEvents(QEventLoop::AllEvents, 50);
+		return result;
+	};
+
+	CHECK(check().contains(QStringLiteral("not found")));
+	backend.helper_ = std::string(STUB_HELPER_PATH) + "-missing";
+	CHECK(check().contains(QStringLiteral("did not start")));
+
+	backend.helper_ = STUB_HELPER_PATH;
+	qputenv("STUB_RELEASES_ERROR", "GitHub answered 403 Forbidden");
+	const QString refused = check();
+	qunsetenv("STUB_RELEASES_ERROR");
+	CHECK(refused == QStringLiteral("Could not check for updates: GitHub answered 403 Forbidden"));
+	CHECK(banner->isHidden());
+
+	CHECK(check().contains(QStringLiteral("0.4.0 is available")));
+	CHECK_FALSE(banner->isHidden());
 }
 
 TEST_CASE("update banner: Skip this version hides it and persists; a newer release shows again")

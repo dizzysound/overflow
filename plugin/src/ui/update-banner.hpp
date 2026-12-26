@@ -5,7 +5,8 @@
 // update check behind it. Notify only: it never downloads or installs
 // anything, and it never opens a dialog (the dock is the only place it shows,
 // so nothing can pop up over a live show). The one request it makes is a
-// plain HTTPS GET of the public releases list on GitHub.
+// plain HTTPS GET of the public releases list on GitHub, made by
+// `overflow-helper -list-releases`.
 #pragma once
 
 #include "airplay/update_check.hpp"
@@ -19,14 +20,14 @@
 #include <string>
 
 class QLabel;
-class QNetworkAccessManager;
 class QPlainTextEdit;
 class QPushButton;
 class QTimer;
 
 class UpdateBanner : public QFrame {
 public:
-	// ok = false: no usable reply (offline, HTTP error, timeout).
+	// ok = false: no usable reply (offline, HTTP error, timeout); body is then
+	// the reason, or empty.
 	using Reply = std::function<void(bool ok, std::string body)>;
 	using Fetcher = std::function<void(Reply)>;
 
@@ -45,7 +46,7 @@ public:
 	// What the hourly timer does; public so tests can call it.
 	void auto_check_tick();
 
-	// Test seam: replaces the HTTPS request.
+	// Test seam: replaces the helper run.
 	void set_fetcher(Fetcher fetcher) { fetcher_ = std::move(fetcher); }
 
 	QLabel *title_label() const { return title_; }
@@ -66,7 +67,6 @@ private:
 
 	DockBackend *backend_;
 	Fetcher fetcher_;
-	QNetworkAccessManager *net_ = nullptr;
 	QTimer *timer_ = nullptr;
 	QLabel *title_ = nullptr;
 	QPushButton *whats_new_ = nullptr;

@@ -7,11 +7,9 @@
 #include <QDesktopServices>
 #include <QHBoxLayout>
 #include <QLabel>
-#include <QNetworkAccessManager>
-#include <QNetworkReply>
-#include <QNetworkRequest>
 #include <QPlainTextEdit>
 #include <QPointer>
+#include <QProcess>
 #include <QPushButton>
 #include <QTimer>
 #include <QUrl>
@@ -19,8 +17,7 @@
 
 namespace {
 
-constexpr const char *kReleasesUrl = "https://api.github.com/repos/dizzysound/overflow/releases?per_page=30";
-constexpr int kReplyTimeoutMs = 15000;
+constexpr int kHelperTimeoutMs = 20000; // the helper gives up by itself after 15 s
 constexpr int kStartDelayMs = 8000;
 constexpr int kRecheckMs = 60 * 60 * 1000;
 
@@ -144,19 +141,31 @@ void UpdateBanner::fetch(Reply reply)
 		fetcher_(std::move(reply));
 		return;
 	}
-	if (!net_)
-		net_ = new QNetworkAccessManager(this);
-	QNetworkRequest request{QUrl(QString::fromLatin1(kReleasesUrl))};
-	request.setRawHeader("Accept", "application/vnd.github+json");
-	request.setRawHeader("User-Agent", "obs-overflow-update-check");
-	request.setTransferTimeout(kReplyTimeoutMs);
-	QNetworkReply *r = net_->get(request);
-	connect(r, &QNetworkReply::finished, this, [r, reply = std::move(reply)] {
-		const bool ok = r->error() == QNetworkReply::NoError;
-		const std::string body = ok ? r->read(2 * 1024 * 1024).toStdString() : std::string();
-		r->deleteLater();
-		reply(ok, body);
+	const std::string helper = backend_->helper_path();
+	if (helper.empty()) {
+		reply(false, "overflow-helper was not found");
+		return;
+	}
+	// The helper makes the request: OBS ships Qt without its TLS plugins on
+	// Windows and macOS, so Qt itself cannot open an HTTPS address there.
+	auto *p = new QProcess(this);
+	auto *timeout = new QTimer(p);
+	timeout->setSingleShot(true);
+	connect(timeout, &QTimer::timeout, p, &QProcess::kill);
+	connect(p, &QProcess::errorOccurred, this, [p, reply](QProcess::ProcessError e) {
+		if (e != QProcess::FailedToStart)
+			return; // finished follows
+		p->deleteLater();
+		reply(false, "overflow-helper did not start");
 	});
+	connect(p, &QProcess::finished, this, [p, reply](int code, QProcess::ExitStatus status) {
+		const bool ok = status == QProcess::NormalExit && code == 0;
+		const QByteArray out = ok ? p->readAllStandardOutput() : p->readAllStandardError().trimmed().left(200);
+		p->deleteLater();
+		reply(ok, out.toStdString());
+	});
+	timeout->start(kHelperTimeoutMs);
+	p->start(QString::fromStdString(helper), {QStringLiteral("-list-releases")}, QIODevice::ReadOnly);
 }
 
 void UpdateBanner::on_reply(bool ok, const std::string &body, bool manual, std::optional<bool> include_beta,
@@ -180,7 +189,8 @@ void UpdateBanner::on_reply(bool ok, const std::string &body, bool manual, std::
 	if (!done)
 		return;
 	if (!ok) {
-		done(QStringLiteral("Could not reach GitHub. Try again later."));
+		done(body.empty() ? QStringLiteral("Could not reach GitHub. Try again later.")
+				  : QStringLiteral("Could not check for updates: %1").arg(QString::fromStdString(body)));
 		return;
 	}
 	if (!found) {
