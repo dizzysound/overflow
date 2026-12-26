@@ -5,6 +5,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-26
+
 Upgrade note: on Windows and macOS, 0.4.0 and 0.4.1 cannot see new versions (see Fixed), so install
 this version by hand.
 
