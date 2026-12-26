@@ -103,14 +103,26 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      # The finished program. It changes only with its source, the build script or the toolchain.
+      - name: Cache eld-encoder
+        id: eld
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            helper/bin/windows/eld-encoder.exe
+            helper/bin/windows/eld-encoder-FDK-AAC-NOTICE.txt
+          key: eld-encoder-windows-${{ hashFiles('eld-encoder/build.sh', 'eld-encoder/main.c') }}
       - name: Install mingw-w64
+        if: steps.eld.outputs.cache-hit != 'true'
         run: sudo apt-get update && sudo apt-get install -y mingw-w64
       - name: Cache the fdk-aac source tarball
+        if: steps.eld.outputs.cache-hit != 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: eld-encoder/build/fdk-aac-2.0.3.tar.gz
           key: fdk-aac-2.0.3-${{ hashFiles('eld-encoder/build.sh') }}
       - name: build.sh windows
+        if: steps.eld.outputs.cache-hit != 'true'
         run: ./eld-encoder/build.sh windows
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -142,11 +154,18 @@ jobs:
         with:
           name: eld-encoder-windows
           path: plugin/helper-bin
+      # Only the dependency list counts: a new plugin version keeps the cache.
+      - name: Dependency key
+        id: deps
+        shell: bash
+        run: |
+          { jq -cS .dependencies buildspec.json; cat cmake/common/buildspec_common.cmake; } | tr -d '\r' > "$RUNNER_TEMP/deps-key"
+          echo "hash=$(git hash-object "$RUNNER_TEMP/deps-key")" >> "$GITHUB_OUTPUT"
       - name: Cache OBS build dependencies
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: plugin/.deps
-          key: obs-deps-windows-x64-${{ hashFiles('plugin/buildspec.json') }}
+          key: obs-deps-v2-windows-x64-${{ steps.deps.outputs.hash }}
       - name: Configure
         run: cmake --preset windows-ci-x64 -DAIRPLAY_HELPER_BIN_DIR="$env:GITHUB_WORKSPACE/plugin/helper-bin"
       - name: Build
@@ -178,6 +197,9 @@ jobs:
         run: |
           $Version = (Get-Content buildspec.json -Raw | ConvertFrom-Json).version
           Compress-Archive -Path release/RelWithDebInfo/* -DestinationPath "release/obs-overflow-$Version-windows-x64.zip" -Force
+      # libobs is installed by now; its build tree would only make the cache larger.
+      - name: Trim the cache
+        run: Remove-Item -Recurse -Force .deps/obs-studio-*/build_* -ErrorAction SilentlyContinue
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: obs-overflow-windows-x64
@@ -291,20 +313,38 @@ jobs:
         with:
           go-version: '1.27.x'
           cache-dependency-path: helper/go.sum
+      # Only the dependency list counts: a new plugin version keeps the cache.
+      - name: Dependency key
+        id: deps
+        shell: bash
+        run: |
+          { jq -cS .dependencies buildspec.json; cat cmake/common/buildspec_common.cmake; xcodebuild -version; } | tr -d '\r' > "$RUNNER_TEMP/deps-key"
+          echo "hash=$(git hash-object "$RUNNER_TEMP/deps-key")" >> "$GITHUB_OUTPUT"
       - name: Cache OBS build dependencies
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: plugin/.deps
-          key: obs-deps-macos-${{ hashFiles('plugin/buildspec.json') }}
+          key: obs-deps-v2-macos-${{ steps.deps.outputs.hash }}
       - name: Cache the fdk-aac source tarball
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: eld-encoder/build/fdk-aac-2.0.3.tar.gz
           key: fdk-aac-2.0.3-${{ hashFiles('eld-encoder/build.sh') }}
+      # The finished program. It changes only with its source, the build script or the toolchain.
+      - name: Cache eld-encoder
+        id: eld
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            helper/bin/macos/eld-encoder
+            helper/bin/macos/eld-encoder-FDK-AAC-NOTICE.txt
+          key: eld-encoder-macos-${{ hashFiles('eld-encoder/build.sh', 'eld-encoder/main.c') }}-${{ steps.deps.outputs.hash }}
       # Builds the universal helper and eld-encoder, the plugin bundle with
       # both inside, the .pkg and the .zip, and checks layout, architectures
       # and signature.
       - name: Package
+        env:
+          SKIP_ELD: ${{ steps.eld.outputs.cache-hit == 'true' && '1' || '' }}
         run: tools/package-macos.sh
       # The smoke tests above use Homebrew's Qt. How the macOS style draws item
       # check boxes depends on the Qt version, so test those with OBS's Qt too.
@@ -312,8 +352,10 @@ jobs:
         run: |
           QT="$(ls -d "$PWD"/.deps/obs-deps-qt6-*-universal | tail -n 1)"
           cmake -S tests -B build-obsqt -DAIRPLAY_UI_TESTS=ON -DCMAKE_PREFIX_PATH="$QT"
-          cmake --build build-obsqt --target ui-tests
+          cmake --build build-obsqt --target ui-tests --parallel
           ctest --test-dir build-obsqt -R ui-tests-cocoa --no-tests=error --output-on-failure
+      - name: Trim the cache
+        run: rm -rf .deps/obs-studio-*/build_*
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: obs-overflow-macos-universal

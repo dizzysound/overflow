@@ -48,6 +48,28 @@ endfunction()
 
 # _setup_obs_studio: Create obs-studio build project, then build libobs and obs-frontend-api
 function(_setup_obs_studio)
+  # The installed libobs depends only on these inputs. When they match the last finished install (for
+  # example one restored from a CI cache), there is nothing to configure or build.
+  file(SHA256 "${CMAKE_CURRENT_FUNCTION_LIST_FILE}" _recipe_hash)
+  string(
+    JOIN "\n" _obs_stamp_value
+    "obs-studio ${OBS_DEPENDENCY_obs-studio_${arch}_WANTED}"
+    "prebuilt ${OBS_DEPENDENCY_prebuilt_${arch}_WANTED}"
+    "generator ${CMAKE_GENERATOR}"
+    "windows-sdk ${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}"
+    "macos-target ${CMAKE_OSX_DEPLOYMENT_TARGET}"
+    "recipe ${_recipe_hash}"
+  )
+  set(_obs_stamp "${dependencies_dir}/.obs_installed_${arch}")
+  if(EXISTS "${_obs_stamp}")
+    file(READ "${_obs_stamp}" _obs_stamp_found)
+    if(_obs_stamp_found STREQUAL _obs_stamp_value)
+      message(STATUS "Build ${label} (${arch}) - skipped, already installed")
+      return()
+    endif()
+    file(REMOVE "${_obs_stamp}")
+  endif()
+
   if(NOT libobs_DIR)
     set(_is_fresh --fresh)
   endif()
@@ -113,6 +135,7 @@ function(_setup_obs_studio)
     COMMAND_ERROR_IS_FATAL ANY
     OUTPUT_QUIET
   )
+  file(WRITE "${_obs_stamp}" "${_obs_stamp_value}")
   message(STATUS "Install ${label} (${arch}) - done")
 endfunction()
 
@@ -131,6 +154,7 @@ function(_check_dependencies)
     string(JSON revision ERROR_VARIABLE error GET ${data} revision ${platform})
 
     message(STATUS "Setting up ${label} (${arch})")
+    set(OBS_DEPENDENCY_${dependency}_${arch}_WANTED "${hash}")
 
     set(file "${${dependency}_filename}")
     set(destination "${${dependency}_destination}")
