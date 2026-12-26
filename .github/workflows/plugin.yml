@@ -103,7 +103,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      # The finished program. It changes only with its source, the build script or the toolchain.
+      # The finished program. Its key holds the source, the build script and the Ubuntu release mingw-w64 comes from.
       - name: Cache eld-encoder
         id: eld
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -111,7 +111,7 @@ jobs:
           path: |
             helper/bin/windows/eld-encoder.exe
             helper/bin/windows/eld-encoder-FDK-AAC-NOTICE.txt
-          key: eld-encoder-windows-${{ hashFiles('eld-encoder/build.sh', 'eld-encoder/main.c') }}
+          key: eld-encoder-windows-ubuntu-24.04-${{ hashFiles('eld-encoder/build.sh', 'eld-encoder/main.c') }}
       - name: Install mingw-w64
         if: steps.eld.outputs.cache-hit != 'true'
         run: sudo apt-get update && sudo apt-get install -y mingw-w64
@@ -154,12 +154,14 @@ jobs:
         with:
           name: eld-encoder-windows
           path: plugin/helper-bin
-      # Only the dependency list counts: a new plugin version keeps the cache.
+      # Everything the built libobs depends on. A new plugin version is not part of it and keeps the cache.
       - name: Dependency key
         id: deps
         shell: bash
         run: |
-          { jq -cS .dependencies buildspec.json; cat cmake/common/buildspec_common.cmake; } | tr -d '\r' > "$RUNNER_TEMP/deps-key"
+          VS="$("/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe" -latest -property installationVersion)"
+          echo "Visual Studio ${VS:?not found}, image ${ImageOS:?not set}"
+          { jq -cS .dependencies buildspec.json; cat cmake/common/buildspec_common.cmake CMakePresets.json; echo "$VS $ImageOS"; } | tr -d '\r' > "$RUNNER_TEMP/deps-key"
           echo "hash=$(git hash-object "$RUNNER_TEMP/deps-key")" >> "$GITHUB_OUTPUT"
       - name: Cache OBS build dependencies
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -313,12 +315,12 @@ jobs:
         with:
           go-version: '1.27.x'
           cache-dependency-path: helper/go.sum
-      # Only the dependency list counts: a new plugin version keeps the cache.
+      # Everything the built libobs depends on. A new plugin version is not part of it and keeps the cache.
       - name: Dependency key
         id: deps
         shell: bash
         run: |
-          { jq -cS .dependencies buildspec.json; cat cmake/common/buildspec_common.cmake; xcodebuild -version; } | tr -d '\r' > "$RUNNER_TEMP/deps-key"
+          { jq -cS .dependencies buildspec.json; cat cmake/common/buildspec_common.cmake CMakePresets.json; xcodebuild -version; } | tr -d '\r' > "$RUNNER_TEMP/deps-key"
           echo "hash=$(git hash-object "$RUNNER_TEMP/deps-key")" >> "$GITHUB_OUTPUT"
       - name: Cache OBS build dependencies
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6

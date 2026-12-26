@@ -56,10 +56,14 @@ function(_setup_obs_studio)
     "obs-studio ${OBS_DEPENDENCY_obs-studio_${arch}_WANTED}"
     "prebuilt ${OBS_DEPENDENCY_prebuilt_${arch}_WANTED}"
     "generator ${CMAKE_GENERATOR}"
+    "compiler ${CMAKE_C_COMPILER_VERSION}"
     "windows-sdk ${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}"
     "macos-target ${CMAKE_OSX_DEPLOYMENT_TARGET}"
     "recipe ${_recipe_hash}"
   )
+  if(OS_WINDOWS)
+    string(APPEND _obs_stamp_value "\nsystem ${CMAKE_SYSTEM_VERSION}")
+  endif()
   set(_obs_stamp "${dependencies_dir}/.obs_installed_${arch}")
   if(EXISTS "${_obs_stamp}")
     file(READ "${_obs_stamp}" _obs_stamp_found)
