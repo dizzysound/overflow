@@ -5,6 +5,15 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-26
+
+A maintenance release with no new features. Overflow's own code is the same as in 0.4.0.
+
+### Changed
+
+- Updated the Go libraries used for encryption and system calls (`golang.org/x/crypto` 0.62.0,
+  `golang.org/x/sys` 0.51.0).
+
 ## [0.4.0] - 2026-12-23
 
 Upgrade note: 0.3.0 has no update notice, so install this version by hand. Later versions show in the
